@@ -157,6 +157,7 @@ function make(opts: Opts = {}) {
       revision: 'rev-1',
       policy: {
         trustIdpMfa: env.values['SSO_TRUST_IDP_MFA'] === true,
+        assumeIdpMfa: env.values['SSO_TRUST_IDP_MFA'] === true && env.values['SSO_ASSUME_IDP_MFA'] === true,
         linkByEmail: env.values['SSO_LINK_BY_EMAIL'] === true,
         autoProvision: env.values['SSO_AUTO_PROVISION'] === true,
       },
@@ -628,6 +629,43 @@ describe('SsoService', () => {
         USER,
         expect.objectContaining({ idpMfa: false }),
       );
+    });
+
+    describe('SSO_ASSUME_IDP_MFA', () => {
+      it.each([
+        ['assume + trust, no amr at all', { SSO_TRUST_IDP_MFA: true, SSO_ASSUME_IDP_MFA: true }, [], true],
+        ['assume + trust, amr without mfa', { SSO_TRUST_IDP_MFA: true, SSO_ASSUME_IDP_MFA: true }, ['pwd'], true],
+        ['assume + trust, amr with mfa', { SSO_TRUST_IDP_MFA: true, SSO_ASSUME_IDP_MFA: true }, ['mfa'], true],
+        ['assume but trust off, no amr', { SSO_TRUST_IDP_MFA: false, SSO_ASSUME_IDP_MFA: true }, [], false],
+        ['assume but trust off, mfa amr', { SSO_TRUST_IDP_MFA: false, SSO_ASSUME_IDP_MFA: true }, ['mfa'], false],
+        ['assume off, trust on, no amr', { SSO_TRUST_IDP_MFA: true, SSO_ASSUME_IDP_MFA: false }, [], false],
+        ['assume off, trust on, mfa amr', { SSO_TRUST_IDP_MFA: true, SSO_ASSUME_IDP_MFA: false }, ['mfa'], true],
+      ])('%s', async (_n, env, amr, expected) => {
+        const m = make({ env, claims: { amr }, linked });
+        await callback(m);
+        expect(m.auth.issueSession).toHaveBeenCalledWith(
+          USER,
+          expect.objectContaining({ idpMfa: expected }),
+        );
+      });
+
+      it('audits assumeIdpMfa (the resolved config value) next to the amr diagnostics', async () => {
+        const m = make({ env: { SSO_TRUST_IDP_MFA: true, SSO_ASSUME_IDP_MFA: true }, claims: { amr: [] }, linked });
+        await callback(m);
+        const row = m.audit.log.mock.calls
+          .map((c: unknown[]) => c[0] as { action: string; after: Record<string, unknown> })
+          .find((r) => r.action === 'auth.sso.login.success')!;
+        expect(row.after).toMatchObject({ amrPresent: false, idpMfaAsserted: true, assumeIdpMfa: true });
+      });
+
+      it('audits assumeIdpMfa=false when assume is set without trust (inert)', async () => {
+        const m = make({ env: { SSO_TRUST_IDP_MFA: false, SSO_ASSUME_IDP_MFA: true }, claims: { amr: [] }, linked });
+        await callback(m);
+        const row = m.audit.log.mock.calls
+          .map((c: unknown[]) => c[0] as { action: string; after: Record<string, unknown> })
+          .find((r) => r.action === 'auth.sso.login.success')!;
+        expect(row.after).toMatchObject({ idpMfaAsserted: false, assumeIdpMfa: false });
+      });
     });
 
     it('with SSO_TRUST_IDP_MFA on and no amr claim at all, normal TOTP rules apply', async () => {
@@ -1105,6 +1143,35 @@ describe('SsoService', () => {
         clientId: 'client-id',
         revision: 'rev-1',
         policy: { trustIdpMfa: false, linkByEmail: false, autoProvision: false },
+      } as never);
+      await callback(m);
+      expect(m.auth.issueSession).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ idpMfa: false }));
+    });
+
+    it('decides assumed MFA by the rules the flow started under', async () => {
+      // The live settings assume provider MFA; the flow's snapshot does not.
+      const m = make({
+        env: { SSO_TRUST_IDP_MFA: true, SSO_ASSUME_IDP_MFA: true },
+        claims: { amr: [] },
+        linked: { id: 'i-1', user: USER },
+      });
+      m.oidc.snapshot.mockResolvedValue({
+        issuer: ISSUER,
+        clientId: 'client-id',
+        revision: 'rev-1',
+        policy: { trustIdpMfa: true, assumeIdpMfa: false, linkByEmail: false, autoProvision: false },
+      } as never);
+      await callback(m);
+      expect(m.auth.issueSession).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ idpMfa: false }));
+    });
+
+    it('never grants assumed MFA from a policy that does not trust the provider', async () => {
+      const m = make({ claims: { amr: ['mfa'] }, linked: { id: 'i-1', user: USER } });
+      m.oidc.snapshot.mockResolvedValue({
+        issuer: ISSUER,
+        clientId: 'client-id',
+        revision: 'rev-1',
+        policy: { trustIdpMfa: false, assumeIdpMfa: true, linkByEmail: false, autoProvision: false },
       } as never);
       await callback(m);
       expect(m.auth.issueSession).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ idpMfa: false }));

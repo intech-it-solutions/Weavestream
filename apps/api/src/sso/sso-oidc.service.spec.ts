@@ -362,6 +362,18 @@ describe('SsoOidcService with a changing configuration', () => {
     expect(seen.size).toBe(4);
   });
 
+  it('changes the revision when assuming provider MFA is turned on or off', async () => {
+    const base = { SSO_OIDC_ISSUER: ISSUER, SSO_OIDC_CLIENT_ID: 'c', SSO_OIDC_CLIENT_SECRET: 's', SSO_TRUST_IDP_MFA: true };
+    const cfg = { v: base as Record<string, unknown> };
+    const svc = new SsoOidcService({
+      get: async () => fakeSsoConfigValues(cfg.v),
+      callbackUrl: () => 'https://wiki.example.test/api/v1/auth/sso/callback',
+    } as never);
+    const trusted = (await svc.snapshot()).revision;
+    cfg.v = { ...base, SSO_ASSUME_IDP_MFA: true };
+    expect((await svc.snapshot()).revision).not.toBe(trusted);
+  });
+
   it('exchanges with the snapshot it is given, even after the settings changed', async () => {
     const fetchMock = jest.spyOn(globalThis, 'fetch');
     const cfg = { v: { SSO_OIDC_ISSUER: ISSUER, SSO_OIDC_CLIENT_ID: 'c', SSO_OIDC_CLIENT_SECRET: 's' } as Record<string, unknown> };

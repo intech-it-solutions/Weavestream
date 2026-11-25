@@ -385,7 +385,10 @@ export class SsoService {
     // accept it as MFA. Tells an admin whether a missing `mfa` is the
     // provider's doing or ours.
     const amrPresent = claims.amr.length > 0;
-    const idpMfa = policy.trustIdpMfa && claims.amr.includes('mfa');
+    // The frozen policy, not a re-read. `assumeIdpMfa` is already ANDed with
+    // `trustIdpMfa` by the config service and is ANDed again here, so it can
+    // never grant MFA on its own.
+    const idpMfa = policy.trustIdpMfa && (policy.assumeIdpMfa || claims.amr.includes('mfa'));
     const { result, sessionId, mfaChallengeRequired, mfaSetupRequired } =
       await this.auth.issueSession(user, {
         ip: meta.ip,
@@ -414,12 +417,13 @@ export class SsoService {
           idpMfa,
           amrPresent,
           idpMfaAsserted: idpMfa,
+          assumeIdpMfa: policy.assumeIdpMfa,
           mfaPending: mfaChallengeRequired,
           mfaSetupRequired,
         },
       });
       this.logger.log(
-        `SSO login succeeded (session ${sessionId}): amrPresent=${amrPresent} idpMfaAsserted=${idpMfa} mfaPending=${mfaChallengeRequired} mfaSetupRequired=${mfaSetupRequired}`,
+        `SSO login succeeded (session ${sessionId}): amrPresent=${amrPresent} idpMfaAsserted=${idpMfa} assumeIdpMfa=${policy.assumeIdpMfa} mfaPending=${mfaChallengeRequired} mfaSetupRequired=${mfaSetupRequired}`,
       );
     } catch (err) {
       try {

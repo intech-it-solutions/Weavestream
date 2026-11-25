@@ -117,6 +117,7 @@ export class SsoOidcService {
     const cfg = configuredFrom(c);
     const policy: SsoFlowPolicy = {
       trustIdpMfa: c.trustIdpMfa,
+      assumeIdpMfa: c.assumeIdpMfa,
       linkByEmail: c.linkByEmail,
       autoProvision: c.autoProvision,
     };
@@ -305,6 +306,8 @@ function configuredFrom(c: SsoResolvedConfig): ConfiguredOidc {
 /** The sign-in rules a flow is decided under, frozen with its provider. */
 export interface SsoFlowPolicy {
   trustIdpMfa: boolean;
+  /** Already ANDed with `trustIdpMfa` (see `SsoConfigService`). */
+  assumeIdpMfa: boolean;
   linkByEmail: boolean;
   autoProvision: boolean;
 }
@@ -331,6 +334,7 @@ export function configRevision(cfg: ConfiguredOidc, policy: SsoFlowPolicy): stri
         cfg.allowedTenantId ?? null,
         cfg.scopes,
         policy.trustIdpMfa,
+        policy.assumeIdpMfa,
         policy.linkByEmail,
         policy.autoProvision,
       ]),

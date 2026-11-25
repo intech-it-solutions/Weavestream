@@ -22,6 +22,7 @@ export const SSO_ENV_KEYS = [
   'SSO_LINK_BY_EMAIL',
   'SSO_AUTO_PROVISION',
   'SSO_TRUST_IDP_MFA',
+  'SSO_ASSUME_IDP_MFA',
   'SSO_LOCAL_LOGIN',
   'SSO_ALLOWED_TENANT_ID',
 ] as const;
@@ -45,6 +46,8 @@ export interface SsoResolvedConfig {
   linkByEmail: boolean;
   autoProvision: boolean;
   trustIdpMfa: boolean;
+  /** Already ANDed with `trustIdpMfa`: true only when both are on. */
+  assumeIdpMfa: boolean;
   /** Always true while SSO is off: password login can only be refused when SSO can replace it. */
   localLoginEnabled: boolean;
 }
@@ -60,6 +63,7 @@ export type SsoSettingRow = {
   linkByEmail: boolean;
   autoProvision: boolean;
   trustIdpMfa: boolean;
+  assumeIdpMfa: boolean;
   localLoginEnabled: boolean;
   updatedAt: Date;
   updatedBy: string | null;
@@ -77,6 +81,7 @@ export const SSO_SETTING_DEFAULTS = {
   linkByEmail: false,
   autoProvision: false,
   trustIdpMfa: false,
+  assumeIdpMfa: false,
   localLoginEnabled: true,
   updatedAt: null,
   updatedBy: null,
@@ -183,6 +188,7 @@ export class SsoConfigService {
       // With SSO off nothing vouches for the provider's MFA any more, so
       // sessions that skipped TOTP on its word owe the challenge again.
       trustIdpMfa: enabled ? v.SSO_TRUST_IDP_MFA : false,
+      assumeIdpMfa: enabled ? v.SSO_TRUST_IDP_MFA && v.SSO_ASSUME_IDP_MFA : false,
       // Password sign-in can only be refused when SSO can replace it: an
       // SSO_LOCAL_LOGIN=false without a working SSO setup must not lock
       // every non-super-admin out.
@@ -215,6 +221,7 @@ export class SsoConfigService {
       // Same rules as the environment source (see `fromEnv`), except that an
       // unreadable secret keeps the restriction (above).
       trustIdpMfa: enabled ? r.trustIdpMfa : false,
+      assumeIdpMfa: enabled ? r.trustIdpMfa && r.assumeIdpMfa : false,
       localLoginEnabled: restrictionApplies ? r.localLoginEnabled : true,
     };
   }
