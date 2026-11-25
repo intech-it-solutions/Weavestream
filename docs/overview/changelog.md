@@ -13,6 +13,10 @@ All notable changes to Weavestream are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+### Added
+
+- **Optional "assume the provider always requires MFA" for single sign-on.** Microsoft Entra does not report in its tokens that MFA happened, so people were asked for Weavestream's two-factor code after an MFA-protected sign-in. If a Conditional Access policy requires MFA for your Weavestream app, turn on `SSO_ASSUME_IDP_MFA` (or the matching checkbox under **Admin → Settings → Single sign-on**, next to the trust option) to count every sign-in as multi-factor. Off by default. See [Set up Microsoft Entra single sign-on](/guides/sso-microsoft-entra/).
+
 ## [1.14.0] - 2026-11-29
 
 ### Added

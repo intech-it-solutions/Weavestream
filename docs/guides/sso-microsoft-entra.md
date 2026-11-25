@@ -121,6 +121,8 @@ If you are asked to set up or enter a two-factor code right after a Microsoft si
 
 **Entra sends no `amr` claim.** Entra v2 ID tokens leave out `amr` unless you request it, so Weavestream cannot see that MFA happened even when it did. Add `amr` as an optional ID token claim (step 4). Sign-ins that complete MFA then carry `mfa` and skip the Weavestream code when **Trust the provider's multi-factor sign-in** is on. A sign-in without MFA (for example one that Conditional Access does not cover) still gets the Weavestream code.
 
+If you cannot request the claim, you can turn on **Trust the provider's multi-factor sign-in** and **Assume the provider always requires MFA** (or set `SSO_TRUST_IDP_MFA=true` and `SSO_ASSUME_IDP_MFA=true`), **and** make sure a Conditional Access policy requires MFA for this application. Weavestream cannot check the policy: if it is missing, Weavestream skips its own two-factor code for every SSO sign-in.
+
 ## 9. Optionally turn off password sign-in
 
 Once at least one super admin has signed in and linked through SSO, and every account with platform capabilities has linked itself (step 8):
