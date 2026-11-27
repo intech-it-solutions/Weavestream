@@ -21,6 +21,7 @@ import {
   useToast,
 } from '../../../../../../../components/ui';
 import { EditPasswordDialog } from './edit-password-dialog';
+import { RequestLinkDialog, ShareLinkDialog } from './password-link-dialogs';
 
 /**
  * The credential's whole action cluster, rendered into `TopBar`'s
@@ -45,17 +46,24 @@ export function PasswordHeaderActions({
   folders,
   canManage,
   generatorDefaults,
+  shareLinksEnabled,
 }: {
   companyId: string;
   password: PasswordDetail;
   folders: PasswordFolderSchema[];
   canManage: boolean;
   generatorDefaults: PasswordGeneratorDefaults;
+  /**
+   * The instance switch for share and request links. Both menu rows are
+   * hidden while it is off; the API refuses them too (`ShareLinksDisabled`).
+   */
+  shareLinksEnabled: boolean;
 }) {
   const router = useRouter();
   const toast = useToast();
   const [, startTransition] = useTransition();
   const [editing, setEditing] = useState(false);
+  const [linkDialog, setLinkDialog] = useState<'share' | 'request' | null>(null);
   const { starred, toggle } = useStarToggle({
     entityType: 'password',
     entityId: password.id,
@@ -104,6 +112,11 @@ export function PasswordHeaderActions({
   }
 
   const archived = !!password.archivedAt;
+  // Share needs `password.reveal` (everyone who can open this page has it);
+  // request needs `password.write`, which is `canManage`. Neither is offered
+  // on an archived password: the API refuses it and the links would be dead.
+  const showShare = shareLinksEnabled && !archived;
+  const showRequest = shareLinksEnabled && canManage && !archived;
 
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -132,6 +145,28 @@ export function PasswordHeaderActions({
             >
               {starred ? 'Starred' : 'Star'}
             </MenuItem>
+            {showShare && (
+              <MenuItem
+                icon={Icon.link}
+                onClick={() => {
+                  setLinkDialog('share');
+                  close();
+                }}
+              >
+                Share via link…
+              </MenuItem>
+            )}
+            {showRequest && (
+              <MenuItem
+                icon={Icon.upload}
+                onClick={() => {
+                  setLinkDialog('request');
+                  close();
+                }}
+              >
+                Request details from customer…
+              </MenuItem>
+            )}
             {canManage && !archived && <MenuDivider />}
             {canManage && !archived && (
               <MenuItem
@@ -175,6 +210,31 @@ export function PasswordHeaderActions({
           preserved and can be restored at any time.
         </p>
       </Dialog>
+
+      {linkDialog === 'share' && (
+        <ShareLinkDialog
+          companyId={companyId}
+          passwordId={password.id}
+          passwordName={password.name}
+          requiresReason={password.requireReasonToView}
+          onClose={() => setLinkDialog(null)}
+          onDone={() => {
+            setLinkDialog(null);
+            startTransition(() => router.refresh());
+          }}
+        />
+      )}
+      {linkDialog === 'request' && (
+        <RequestLinkDialog
+          companyId={companyId}
+          passwordId={password.id}
+          onClose={() => setLinkDialog(null)}
+          onDone={() => {
+            setLinkDialog(null);
+            startTransition(() => router.refresh());
+          }}
+        />
+      )}
 
       {editing && (
         <EditPasswordDialog

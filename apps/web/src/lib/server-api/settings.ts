@@ -36,6 +36,8 @@ export type Settings = {
   articleDefaultEditorMode: ArticleEditorMode;
   /** Instance-wide API key switch. Changed only via `PUT /settings/api-keys`. */
   apiKeysEnabled: boolean;
+  /** Instance-wide password share/request link switch. Changed only via `PUT /settings/password-share-links`. */
+  passwordShareLinksEnabled: boolean;
   /** Instance-wide remote MCP switch. Changed only via `PUT /settings/mcp-remote`. */
   mcpRemoteEnabled: boolean;
   /** Which AI apps may connect to `/mcp`. Changed only via `PUT /settings/mcp-client-policy`. */
@@ -64,6 +66,7 @@ const DEFAULT_SETTINGS: Settings = {
   articleAutosaveEnabled: false,
   articleDefaultEditorMode: 'tiptap',
   apiKeysEnabled: false,
+  passwordShareLinksEnabled: false,
   mcpRemoteEnabled: false,
   mcpClientPolicy: 'claude_chatgpt',
   passwordAccessMode: 'all_users',

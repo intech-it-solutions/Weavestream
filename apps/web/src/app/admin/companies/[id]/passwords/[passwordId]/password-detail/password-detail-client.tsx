@@ -7,6 +7,7 @@ import { safeExternalHref } from '@weavestream/shared';
 import type {
   PasswordAccessMode,
   PasswordDetail,
+  PasswordLinkSummary,
   PasswordVersionSummary,
 } from '@weavestream/shared';
 import { copyToClipboard } from '@weavestream/shared/browser';
@@ -23,6 +24,7 @@ import { LinkedItemsPanel } from '../../../../../../../components/relations';
 import { AttachmentsPanel } from '../../../../../../../components/upload/attachments-panel';
 import { formatCredentialUrl } from './credential-url';
 import { InternalAccessDialog, InternalAccessPanel } from './internal-access-panel';
+import { PasswordLinksPanel } from './password-links-panel';
 import { VersionHistoryPanel } from './version-history-panel';
 
 interface Props {
@@ -36,6 +38,8 @@ interface Props {
   folderName: string | null;
   assetName: string | null;
   me: { id: string; role: string };
+  /** Share and request links for this password. Omitted or empty hides the Links panel. */
+  links?: PasswordLinkSummary[];
 }
 
 /**
@@ -56,6 +60,7 @@ export function PasswordDetailClient({
   folderName,
   assetName,
   me,
+  links = [],
 }: Props) {
   const router = useRouter();
   const toast = useToast();
@@ -260,6 +265,15 @@ export function PasswordDetailClient({
               </div>
             </div>
           </Panel>
+
+          {links.length > 0 && (
+            <PasswordLinksPanel
+              companyId={companyId}
+              passwordId={password.id}
+              links={links}
+              canManage={canManage}
+            />
+          )}
 
           <Panel title="Notes">
             {password.notes ? (

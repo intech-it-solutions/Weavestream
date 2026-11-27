@@ -18,7 +18,12 @@ import {
 import { EmailSettingsForm } from './email-settings-form';
 import { AiSettingsForm } from './ai-settings-form';
 import { SsoSettingsForm } from './sso-settings-form';
-import { ApiKeysSwitch, McpClientPolicyChoice, McpRemoteSwitch } from './api-keys-switch';
+import {
+  ApiKeysSwitch,
+  McpClientPolicyChoice,
+  McpRemoteSwitch,
+  PasswordShareLinksSwitch,
+} from './api-keys-switch';
 import { IntegrationPriorityList } from './integration-priority-list';
 import { PasswordAccessPolicySection } from './password-access-policy-section';
 import type { TabId } from './tab-ids';
@@ -191,6 +196,7 @@ export function SettingsTabs({
             <ApiKeysSwitch enabled={settings.apiKeysEnabled} />
             <McpRemoteSwitch enabled={settings.mcpRemoteEnabled} />
             <McpClientPolicyChoice policy={settings.mcpClientPolicy} />
+            <PasswordShareLinksSwitch enabled={settings.passwordShareLinksEnabled} />
           </div>
         )}
       </div>

@@ -9,6 +9,7 @@ import { throwUnlessFound } from '../../../../../../lib/server-api/core';
 import {
   getCompanyPasswordFolders,
   getPasswordDetailResult,
+  listPasswordLinks,
   listPasswordVersions,
 } from '../../../../../../lib/server-api/passwords';
 import { canWriteCompany, hasCapability } from '../../../../../../lib/roles';
@@ -95,8 +96,9 @@ export default async function PasswordDetailPage({
   const password = passwordResult.data;
   if (!password) notFound();
 
-  const [versions, linkedAsset] = await Promise.all([
+  const [versions, links, linkedAsset] = await Promise.all([
     listPasswordVersions(companyId, passwordId),
+    listPasswordLinks(companyId, passwordId),
     password.assetId
       ? getAsset(companyId, password.assetId)
       : Promise.resolve(null),
@@ -127,6 +129,7 @@ export default async function PasswordDetailPage({
             folders={folders}
             canManage={manage}
             generatorDefaults={settings.passwordGeneratorDefaults}
+            shareLinksEnabled={settings.passwordShareLinksEnabled}
           />
         }
       />
@@ -183,6 +186,7 @@ export default async function PasswordDetailPage({
           folderName={folder?.name ?? null}
           assetName={linkedAsset?.name ?? null}
           me={{ id: me.id, role: me.role }}
+          links={links}
         />
       </PageBody>
     </>

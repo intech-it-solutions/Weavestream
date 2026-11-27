@@ -128,7 +128,15 @@ export async function proxy(req: NextRequest, event: NextFetchEvent) {
   }
   res.headers.set('Content-Security-Policy', csp);
   res.headers.set('X-Content-Type-Options', 'nosniff');
-  res.headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
+  // Share (/s) and request (/r) link pages carry a bearer token in the URL
+  // fragment. `no-referrer` keeps the page URL out of the Referer header of
+  // anything they load, and `no-store` keeps the page out of shared caches.
+  const isLinkPage = isPasswordLinkPath(req.nextUrl.pathname);
+  if (isLinkPage) res.headers.set('Cache-Control', 'no-store');
+  res.headers.set(
+    'Referrer-Policy',
+    isLinkPage ? 'no-referrer' : 'strict-origin-when-cross-origin',
+  );
   res.headers.set('X-Frame-Options', 'DENY');
   res.headers.set(
     'Permissions-Policy',
@@ -160,6 +168,16 @@ export async function proxy(req: NextRequest, event: NextFetchEvent) {
   }
 
   return res;
+}
+
+/** Exact-or-slash match, like `isMobileAppPath`: `/s` and `/r`, never `/settings`. */
+function isPasswordLinkPath(pathname: string): boolean {
+  return (
+    pathname === '/s' ||
+    pathname === '/r' ||
+    pathname.startsWith('/s/') ||
+    pathname.startsWith('/r/')
+  );
 }
 
 const LAST_COMPANY_COOKIE = 'ws_last_company';

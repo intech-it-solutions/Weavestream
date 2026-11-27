@@ -2,7 +2,12 @@
 import '@testing-library/jest-dom';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { ToastProvider } from '../../../../components/ui';
-import { ApiKeysSwitch, McpClientPolicyChoice, McpRemoteSwitch } from './api-keys-switch';
+import {
+  ApiKeysSwitch,
+  McpClientPolicyChoice,
+  McpRemoteSwitch,
+  PasswordShareLinksSwitch,
+} from './api-keys-switch';
 
 const apiFetch = jest.fn();
 const refresh = jest.fn();
@@ -71,6 +76,73 @@ describe('McpRemoteSwitch', () => {
       'href',
       '/admin/security?tab=ai-connections',
     );
+  });
+});
+
+describe('PasswordShareLinksSwitch', () => {
+  function renderLinks(enabled: boolean) {
+    render(
+      <ToastProvider>
+        <PasswordShareLinksSwitch enabled={enabled} />
+      </ToastProvider>,
+    );
+    return screen.getByRole('checkbox', { name: /Allow password share and request links/ });
+  }
+
+  it('saves through its own step-up route', async () => {
+    apiFetch.mockResolvedValue({ ok: true, status: 200, data: {} });
+    const box = renderLinks(false);
+    expect(box).not.toBeChecked();
+    expect(screen.getByText('Password share and request links')).toBeInTheDocument();
+    await act(async () => {
+      fireEvent.click(box);
+    });
+    expect(apiFetch).toHaveBeenCalledWith('/settings/password-share-links', {
+      method: 'PUT',
+      body: JSON.stringify({ enabled: true }),
+    });
+    expect(box).toBeChecked();
+    expect(refresh).toHaveBeenCalled();
+  });
+
+  it('turns off and says existing links stop working', async () => {
+    apiFetch.mockResolvedValue({ ok: true, status: 200, data: {} });
+    const box = renderLinks(true);
+    await act(async () => {
+      fireEvent.click(box);
+    });
+    expect(apiFetch).toHaveBeenCalledWith('/settings/password-share-links', {
+      method: 'PUT',
+      body: JSON.stringify({ enabled: false }),
+    });
+    expect(box).not.toBeChecked();
+    expect(screen.getByText(/Existing links stop working until you turn them back on/)).toBeInTheDocument();
+  });
+
+  it('stays unchanged and silent when the step-up prompt is dismissed', async () => {
+    apiFetch.mockResolvedValue({ ok: false, status: 403, data: null, stepUpCancelled: true });
+    const box = renderLinks(false);
+    await act(async () => {
+      fireEvent.click(box);
+    });
+    expect(box).not.toBeChecked();
+    expect(screen.queryByText(/Could not change/)).not.toBeInTheDocument();
+    expect(refresh).not.toHaveBeenCalled();
+  });
+
+  it('shows the server error and keeps the switch when the change is refused', async () => {
+    apiFetch.mockResolvedValue({
+      ok: false,
+      status: 403,
+      data: null,
+      problem: { title: 'Forbidden', detail: 'You do not have permission to change settings.' },
+    });
+    const box = renderLinks(false);
+    await act(async () => {
+      fireEvent.click(box);
+    });
+    expect(box).not.toBeChecked();
+    expect(screen.getByText('You do not have permission to change settings.')).toBeInTheDocument();
   });
 });
 

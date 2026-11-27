@@ -2,6 +2,8 @@ import { cache } from 'react';
 import type {
   PasswordDetail,
   PasswordFolderSchema,
+  PasswordLinkListResponse,
+  PasswordLinkSummary,
   PasswordSummary,
   PasswordVersionSummary,
 } from '@weavestream/shared';
@@ -84,6 +86,21 @@ export async function listPasswordVersions(
     `/companies/${companyId}/passwords/${id}/versions`,
   );
   return res.data?.items ?? [];
+}
+
+/**
+ * Share and request links for one password (newest first). Never carries a
+ * token. A failed read degrades to an empty list: the section is a
+ * convenience and the password page must not 404 over it.
+ */
+export async function listPasswordLinks(
+  companyId: string,
+  id: string,
+): Promise<PasswordLinkSummary[]> {
+  const res = await serverApiFetch<PasswordLinkListResponse>(
+    `/companies/${companyId}/passwords/${id}/share-links`,
+  );
+  return res.ok ? (res.data?.items ?? []) : [];
 }
 
 /**

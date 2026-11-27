@@ -41,8 +41,8 @@ export function AccessSwitch({
   turnedOn: string;
   turnedOff: string;
   failed: string;
-  securityTab: string;
-  securityText: string;
+  securityTab?: string;
+  securityText?: string;
 }) {
   const router = useRouter();
   const toast = useToast();
@@ -87,16 +87,18 @@ export function AccessSwitch({
           onChange={(next) => void change(next)}
         />
       </div>
-      <p style={{ margin: 0, fontSize: 12, color: 'var(--muted)' }}>
-        {securityText} in the{' '}
-        <Link
-          href={`/admin/security?tab=${securityTab}`}
-          style={{ color: 'var(--accent)', fontWeight: 600, textDecoration: 'none' }}
-        >
-          Security center
-        </Link>
-        .
-      </p>
+      {securityTab && securityText && (
+        <p style={{ margin: 0, fontSize: 12, color: 'var(--muted)' }}>
+          {securityText} in the{' '}
+          <Link
+            href={`/admin/security?tab=${securityTab}`}
+            style={{ color: 'var(--accent)', fontWeight: 600, textDecoration: 'none' }}
+          >
+            Security center
+          </Link>
+          .
+        </p>
+      )}
     </section>
   );
 }
@@ -117,6 +119,24 @@ export function ApiKeysSwitch({ enabled }: { enabled: boolean }) {
       failed="Could not change the API key setting."
       securityTab="api-keys"
       securityText="See and revoke every user's keys"
+    />
+  );
+}
+
+/** Instance-wide switch for password share and request links. */
+export function PasswordShareLinksSwitch({ enabled }: { enabled: boolean }) {
+  return (
+    <AccessSwitch
+      enabled={enabled}
+      route="/settings/password-share-links"
+      title="Password share and request links"
+      description="Let staff send a customer a password through a one-time link, or send a link that asks the customer to fill in details. Anyone holding a link can use it without signing in, so each link expires, has a view limit, and can be revoked."
+      label="Allow password share and request links"
+      onHelp="On. Turning this off makes every existing link stop working at once and blocks new ones. Links are not deleted."
+      offHelp="Off. No link works, and no one can create a new one."
+      turnedOn="Password share and request links turned on. Staff can create them from a password's menu."
+      turnedOff="Password share and request links turned off. Existing links stop working until you turn them back on."
+      failed="Could not change the password link setting."
     />
   );
 }

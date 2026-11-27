@@ -344,7 +344,11 @@ describe('PasswordDetailClient metadata disclosure', () => {
   });
 });
 
-function renderHeader(archivedAt: string | null = null, canManage = true) {
+function renderHeader(
+  archivedAt: string | null = null,
+  canManage = true,
+  shareLinksEnabled = false,
+) {
   return render(
     <PasswordHeaderActions
       companyId="co-1"
@@ -352,6 +356,7 @@ function renderHeader(archivedAt: string | null = null, canManage = true) {
       folders={[]}
       canManage={canManage}
       generatorDefaults={{} as PasswordGeneratorDefaults}
+      shareLinksEnabled={shareLinksEnabled}
     />,
   );
 }
@@ -413,6 +418,36 @@ describe('PasswordHeaderActions archive confirmation (Phase 4)', () => {
         expect.objectContaining({ method: 'POST' }),
       ),
     );
+  });
+});
+
+describe('PasswordHeaderActions share and request links', () => {
+  it('offers neither row while the instance switch is off', () => {
+    renderHeader(null, true, false);
+    openMenu();
+    expect(screen.queryByRole('menuitem', { name: /Share via link/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: /Request details/ })).not.toBeInTheDocument();
+  });
+
+  it('offers both rows to a writer when the switch is on', () => {
+    renderHeader(null, true, true);
+    openMenu();
+    expect(screen.getByRole('menuitem', { name: /Share via link/ })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: /Request details from customer/ })).toBeInTheDocument();
+  });
+
+  it('gives a reader the share row only: request needs password.write', () => {
+    renderHeader(null, false, true);
+    openMenu();
+    expect(screen.getByRole('menuitem', { name: /Share via link/ })).toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: /Request details/ })).not.toBeInTheDocument();
+  });
+
+  it('offers neither on an archived credential', () => {
+    renderHeader('2026-07-01T00:00:00.000Z', true, true);
+    openMenu();
+    expect(screen.queryByRole('menuitem', { name: /Share via link/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: /Request details/ })).not.toBeInTheDocument();
   });
 });
 
