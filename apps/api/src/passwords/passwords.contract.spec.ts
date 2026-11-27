@@ -1,4 +1,5 @@
 import type {
+  PasswordAccessHistoryItem,
   PasswordAccessUser as SharedPasswordAccessUser,
   PasswordDetail,
   PasswordFolderSchema,
@@ -6,6 +7,7 @@ import type {
   PasswordVersionSummary,
 } from '@weavestream/shared';
 import type { SameShape, WireJson } from '../common/wire-contract.js';
+import type { SerializedPasswordAccessHistoryItem } from './password-access-history.js';
 import type {
   PasswordAccessUser,
   SerializedPasswordDetail,
@@ -35,6 +37,11 @@ describe('password wire contracts', () => {
 
   it('serializes SerializedPasswordFolder to the shared PasswordFolderSchema', () => {
     const same: SameShape<WireJson<SerializedPasswordFolder>, PasswordFolderSchema> = true;
+    expect(same).toBe(true);
+  });
+
+  it('serializes SerializedPasswordAccessHistoryItem to the shared PasswordAccessHistoryItem', () => {
+    const same: SameShape<WireJson<SerializedPasswordAccessHistoryItem>, PasswordAccessHistoryItem> = true;
     expect(same).toBe(true);
   });
 

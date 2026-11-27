@@ -259,3 +259,42 @@ export const restorePasswordVersionSchema = z
   .strict()
   .default({});
 export type RestorePasswordVersionInput = z.infer<typeof restorePasswordVersionSchema>;
+
+/**
+ * Access history for one password (`GET /companies/:companyId/passwords/:id/access-history`).
+ * Metadata only. It never carries the audit row's before/after payloads, IP,
+ * user agent, or any secret: those stay server-side.
+ */
+export const PASSWORD_ACCESS_HISTORY_ACTIONS = [
+  'password.created',
+  'password.updated',
+  'password.revealed',
+  'password.archived',
+  'password.restored',
+  'password.version.restored',
+] as const;
+export const passwordAccessHistoryActionSchema = z.enum(PASSWORD_ACCESS_HISTORY_ACTIONS);
+export type PasswordAccessHistoryAction = z.infer<typeof passwordAccessHistoryActionSchema>;
+
+/** How the change was made: an interactive session, an API key, or a remote MCP connection. */
+export const PASSWORD_ACCESS_VIA = ['session', 'api-key', 'mcp'] as const;
+export type PasswordAccessVia = (typeof PASSWORD_ACCESS_VIA)[number];
+
+export const passwordAccessHistoryItemSchema = z.object({
+  id: z.guid(),
+  action: passwordAccessHistoryActionSchema,
+  createdAt: z.string().datetime({ offset: true }),
+  /** `null` when the acting user has since been deleted. */
+  actor: z.object({ id: z.guid(), name: z.string() }).nullable(),
+  via: z.enum(PASSWORD_ACCESS_VIA),
+  /** Present only for reveals of a historical version and for version restores. */
+  version: z.number().int().min(1).optional(),
+});
+export type PasswordAccessHistoryItem = z.infer<typeof passwordAccessHistoryItemSchema>;
+
+export const passwordAccessHistoryPageSchema = z.object({
+  items: z.array(passwordAccessHistoryItemSchema),
+  /** Audit row id to pass back as `cursor`; `null` when there are no older rows. */
+  nextCursor: z.guid().nullable(),
+});
+export type PasswordAccessHistoryPage = z.infer<typeof passwordAccessHistoryPageSchema>;

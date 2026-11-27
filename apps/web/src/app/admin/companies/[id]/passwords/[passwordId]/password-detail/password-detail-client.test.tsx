@@ -132,6 +132,11 @@ jest.mock('../../../../../../../lib/timezone-context', () => {
     FormattedShortDateTime: Stamp,
   };
 });
+jest.mock('./access-history-panel', () => ({
+  AccessHistoryPanel: ({ passwordId }: { passwordId: string }) => (
+    <section aria-label="Access history" data-password-id={passwordId} />
+  ),
+}));
 jest.mock('../../../../../../../components/passwords/password-reveal-field', () => ({
   PasswordRevealField: () => null,
 }));
@@ -206,6 +211,7 @@ function renderDetail(url: string | null) {
       versions={[]}
       canManage={false}
       canManageInternalAccess={false}
+      canViewAccessHistory={false}
       passwordAccessMode="all_users"
       folderName={null}
       assetName={null}
@@ -262,6 +268,7 @@ function renderWith(
       versions={versions}
       canManage={false}
       canManageInternalAccess={false}
+      canViewAccessHistory={false}
       passwordAccessMode="all_users"
       folderName={null}
       assetName={null}
@@ -547,6 +554,7 @@ describe('PasswordDetailClient internal access dialog', () => {
         versions={[]}
         canManage
         canManageInternalAccess
+        canViewAccessHistory={false}
         passwordAccessMode="all_users"
         folderName={null}
         assetName={null}
@@ -601,5 +609,51 @@ describe('PasswordDetailClient internal access dialog', () => {
 
     // Shared `problemMessage` precedence: detail → message → title.
     expect(await within(dialog).findByText('Not allowed here')).toBeInTheDocument();
+  });
+});
+
+describe('PasswordDetailClient access history', () => {
+  function renderFor(role: string, canViewAccessHistory: boolean) {
+    return render(
+      <PasswordDetailClient
+        companyId="co-1"
+        password={basePassword}
+        versions={[]}
+        canManage={false}
+        canManageInternalAccess={false}
+        canViewAccessHistory={canViewAccessHistory}
+        passwordAccessMode="all_users"
+        folderName={null}
+        assetName={null}
+        me={{ id: 'u-1', role }}
+      />,
+    );
+  }
+
+  it('shows the panel to staff without clicking anything, outside the show-more disclosure', () => {
+    renderFor('OPERATOR', true);
+    // No "show more" click: the panel is always visible on the page.
+    const panel = screen.getByLabelText('Access history');
+    expect(panel).toHaveAttribute('data-password-id', basePassword.id);
+  });
+
+  it('shows the panel to a super admin', () => {
+    renderFor('SUPER_ADMIN', true);
+    expect(screen.getByLabelText('Access history')).toBeInTheDocument();
+  });
+
+  it('hides the panel from a client user even when the page flag is set', () => {
+    renderFor('CLIENT_USER', true);
+    expect(screen.queryByLabelText('Access history')).not.toBeInTheDocument();
+  });
+
+  it('hides the panel from a contractor even when the page flag is set', () => {
+    renderFor('CONTRACTOR', true);
+    expect(screen.queryByLabelText('Access history')).not.toBeInTheDocument();
+  });
+
+  it('hides the panel from staff with no company read access', () => {
+    renderFor('OPERATOR', false);
+    expect(screen.queryByLabelText('Access history')).not.toBeInTheDocument();
   });
 });

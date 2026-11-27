@@ -36,6 +36,13 @@ import { StarsService } from '../stars/stars.service.js';
 import { computePasswordStrength } from './password-strength.js';
 import { linkUnavailable } from './password-link-errors.js';
 import {
+  PASSWORD_ACCESS_HISTORY_ACTIONS,
+  isStaffRole,
+  parseAccessHistoryLimit,
+  toAccessHistoryItem,
+  type SerializedPasswordAccessHistoryItem,
+} from './password-access-history.js';
+import {
   canReadPassword,
   passwordReadWhereFor,
 } from './password-access-policy.js';
@@ -259,6 +266,61 @@ export class PasswordsService {
       totpDigits: row.totpDigits,
       totpPeriod: row.totpPeriod,
       isStarred,
+    };
+  }
+
+  /**
+   * Who has viewed or changed this one password, newest first. Metadata
+   * only: nothing is decrypted, and no audit row is written for the view,
+   * because a view of metadata is not a reveal. The access check is
+   * `loadForRead`, the one `listVersions` and `reveal` use, so a caller who
+   * cannot read this password gets the same 404 or 403. Archived passwords
+   * still show their history, unlike reveal.
+   *
+   * Staff only (SUPER_ADMIN, OPERATOR). Portal roles get a 404 before any lookup.
+   *
+   * Tenant scope is in the WHERE clause, not in code after the query.
+   */
+  async listAccessHistory(
+    actor: AuthedUser,
+    companyId: string,
+    id: string,
+    query: { limit?: number; cursor?: string },
+  ): Promise<{ items: SerializedPasswordAccessHistoryItem[]; nextCursor: string | null }> {
+    // Staff only. A portal user gets the same 404 a password they cannot see
+    // gives, and this runs before any lookup, so the answer never reveals
+    // whether the password exists.
+    if (!isStaffRole(actor.role)) throw new NotFoundException();
+    await this.loadForRead(actor, companyId, id);
+    const limit = parseAccessHistoryLimit(query.limit);
+    const rows = await this.prisma.auditLog.findMany({
+      where: {
+        companyId,
+        entityType: 'Password',
+        entityId: id,
+        action: { in: [...PASSWORD_ACCESS_HISTORY_ACTIONS] },
+      },
+      select: {
+        id: true,
+        action: true,
+        createdAt: true,
+        apiKeyId: true,
+        mcpConnectionId: true,
+        // Read only to derive `version`. The mapper never copies it out.
+        after: true,
+        actor: { select: { id: true, name: true } },
+      },
+      // `id` is the tie-breaker the cursor needs: two rows written in the
+      // same millisecond must not swap places between pages.
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: limit + 1,
+      ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}),
+    });
+    const hasMore = rows.length > limit;
+    const slice = hasMore ? rows.slice(0, limit) : rows;
+    return {
+      items: slice.map((row) => toAccessHistoryItem(row)),
+      nextCursor: hasMore ? slice[slice.length - 1]!.id : null,
     };
   }
 

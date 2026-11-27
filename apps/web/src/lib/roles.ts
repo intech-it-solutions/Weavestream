@@ -21,6 +21,7 @@ const OPERATOR_ROLES: UserRole[] = ['SUPER_ADMIN', 'OPERATOR'];
 // still satisfies it, so callers are unaffected.
 export {
   activeMemberships,
+  canReadCompany,
   canWriteCompany,
   hasCapability,
 } from '@weavestream/shared';

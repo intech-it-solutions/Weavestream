@@ -13,7 +13,7 @@ import {
   listPasswordSubmissions,
   listPasswordVersions,
 } from '../../../../../../lib/server-api/passwords';
-import { canWriteCompany, hasCapability } from '../../../../../../lib/roles';
+import { canReadCompany, canWriteCompany, hasCapability, isOperator } from '../../../../../../lib/roles';
 import { canRevealCompanyPasswords } from '@weavestream/shared';
 import {
   DetailTitle,
@@ -112,6 +112,9 @@ export default async function PasswordDetailPage({
 
   // `password.reveal`: gates the share action and revealing a submission.
   const reveal = canRevealCompanyPasswords(me, company.id);
+  // Access history is staff-only (SUPER_ADMIN or OPERATOR), and the endpoint
+  // also needs company read access. The client re-checks the staff role.
+  const canViewAccessHistory = isOperator(me.role) && canReadCompany(me, company.id);
   const manageInternalAccess = manage && hasCapability(me, 'MEMBERSHIP_MANAGE');
   const folder = password.folderId
     ? folders.find((f) => f.id === password.folderId)
@@ -190,6 +193,7 @@ export default async function PasswordDetailPage({
           versions={versions}
           canManage={manage}
           canManageInternalAccess={manageInternalAccess}
+          canViewAccessHistory={canViewAccessHistory}
           passwordAccessMode={settings.passwordAccessMode}
           folderName={folder?.name ?? null}
           assetName={linkedAsset?.name ?? null}

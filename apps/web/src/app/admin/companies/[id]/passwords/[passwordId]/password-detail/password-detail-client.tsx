@@ -28,6 +28,8 @@ import { InternalAccessDialog, InternalAccessPanel } from './internal-access-pan
 import { PasswordLinksPanel } from './password-links-panel';
 import { PasswordSubmissionsBanner } from './password-submissions-panel';
 import { VersionHistoryPanel } from './version-history-panel';
+import { AccessHistoryPanel } from './access-history-panel';
+import { isOperator } from '../../../../../../../lib/roles';
 
 interface Props {
   companyId: string;
@@ -35,6 +37,8 @@ interface Props {
   versions: PasswordVersionSummary[];
   canManage: boolean;
   canManageInternalAccess: boolean;
+  /** Company read access for the viewer. The panel also needs a staff role. */
+  canViewAccessHistory: boolean;
   /** Global password access policy mode, for the internal-access copy. */
   passwordAccessMode: PasswordAccessMode;
   folderName: string | null;
@@ -62,6 +66,7 @@ export function PasswordDetailClient({
   versions,
   canManage,
   canManageInternalAccess,
+  canViewAccessHistory,
   passwordAccessMode,
   folderName,
   assetName,
@@ -308,6 +313,15 @@ export function PasswordDetailClient({
               <div style={{ color: 'var(--muted)', fontSize: 13 }}>No notes.</div>
             )}
           </Panel>
+
+          {/*
+            Access history is always visible to staff, so it sits in the main
+            column, not behind the ShowMore disclosure. Staff only: a portal
+            user never sees it, whatever the page passes.
+          */}
+          {canViewAccessHistory && isOperator(me.role) && (
+            <AccessHistoryPanel companyId={companyId} passwordId={password.id} />
+          )}
         </div>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
@@ -424,6 +438,7 @@ export function PasswordDetailClient({
               expanded={versionsExpanded}
               onToggleExpanded={() => setVersionsExpanded((v) => !v)}
             />
+
           </ShowMore>
         </div>
       </div>

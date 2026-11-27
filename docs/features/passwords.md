@@ -96,6 +96,17 @@ Restoring is forward-only: it appends a new version and keeps the current one in
 
 Version history cannot be deleted. Archived passwords retain their history.
 
+## Access History
+
+The admin password detail page shows an **Access history** panel in the main column, below the credential and notes. It is always visible, with no disclosure to open. It lists who has revealed, edited, archived or restored this password, and when, newest first. It is separate from the version history above: the version history records what changed, and the access history records who touched the credential.
+
+- The panel shows the latest five entries. **Load more** fetches older entries, 25 at a time.
+- Each row says **who** (the name of the person, or "Deleted user" if their account has since been removed) and **how** the change was made. Changes made through an API key or an MCP connection are labelled "via API key" or "via MCP". Changes made in a browser session carry no label.
+- Each row says **what**: "Revealed password", "Revealed version 3", "Created", "Edited", "Archived", "Restored", or "Restored version 3" for a version restore.
+- **Staff only.** Only SUPER_ADMIN and OPERATOR users can see the access history. Client users and contractors never see it, in the portal or through the API. Opening the history is not itself recorded as a reveal.
+
+Folder changes and breach checks are not listed, because they do not concern one credential.
+
 ## Access Restrictions
 
 Per-password controls:

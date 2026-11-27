@@ -1,5 +1,7 @@
 import {
   createPasswordSchema,
+  passwordAccessHistoryItemSchema,
+  passwordAccessHistoryPageSchema,
   passwordVersionSummarySchema,
   restorePasswordVersionSchema,
   updatePasswordSchema,
@@ -149,5 +151,72 @@ describe('restorePasswordVersionSchema', () => {
     expect(restorePasswordVersionSchema.safeParse({ fields: ['totpSecret'] }).success).toBe(false);
     expect(restorePasswordVersionSchema.safeParse({ fields: [] }).success).toBe(false);
     expect(restorePasswordVersionSchema.safeParse({ fields: ['url'], x: 1 }).success).toBe(false);
+  });
+});
+
+describe('password access history schemas', () => {
+  const item = {
+    id: '22222222-2222-4222-8222-222222222222',
+    action: 'password.revealed',
+    createdAt: '2026-03-01T10:00:00.000Z',
+    actor: { id: '11111111-1111-4111-8111-111111111111', name: 'Ops' },
+    via: 'session',
+  };
+
+  it('accepts a plain reveal row with no version', () => {
+    expect(passwordAccessHistoryItemSchema.safeParse(item).success).toBe(true);
+  });
+
+  it('accepts a historical reveal carrying a version, and a null actor', () => {
+    const parsed = passwordAccessHistoryItemSchema.parse({
+      ...item,
+      version: 3,
+      actor: null,
+      via: 'api-key',
+    });
+    expect(parsed.version).toBe(3);
+    expect(parsed.actor).toBeNull();
+    expect(parsed.via).toBe('api-key');
+  });
+
+  it('never carries before/after, ip or userAgent to the client', () => {
+    const parsed = passwordAccessHistoryItemSchema.parse({
+      ...item,
+      before: { secret: 'x' },
+      after: { secret: 'y' },
+      ip: '203.0.113.9',
+      userAgent: 'curl/8',
+    }) as Record<string, unknown>;
+    expect(parsed).not.toHaveProperty('before');
+    expect(parsed).not.toHaveProperty('after');
+    expect(parsed).not.toHaveProperty('ip');
+    expect(parsed).not.toHaveProperty('userAgent');
+  });
+
+  it('allows only the six single-password actions', () => {
+    for (const action of [
+      'password.created',
+      'password.updated',
+      'password.revealed',
+      'password.archived',
+      'password.restored',
+      'password.version.restored',
+    ]) {
+      expect(passwordAccessHistoryItemSchema.safeParse({ ...item, action }).success).toBe(true);
+    }
+    for (const action of ['password.folder.created', 'password.pwned.checked', 'password.folder.archived']) {
+      expect(passwordAccessHistoryItemSchema.safeParse({ ...item, action }).success).toBe(false);
+    }
+  });
+
+  it('rejects an unknown via value and a version below 1', () => {
+    expect(passwordAccessHistoryItemSchema.safeParse({ ...item, via: 'ip' }).success).toBe(false);
+    expect(passwordAccessHistoryItemSchema.safeParse({ ...item, version: 0 }).success).toBe(false);
+  });
+
+  it('parses a page with a null cursor at the end of history', () => {
+    const page = passwordAccessHistoryPageSchema.parse({ items: [item], nextCursor: null });
+    expect(page.items).toHaveLength(1);
+    expect(page.nextCursor).toBeNull();
   });
 });

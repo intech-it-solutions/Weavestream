@@ -95,6 +95,26 @@ export class PasswordsController {
     return { items };
   }
 
+  /**
+   * Who has viewed or changed this password. Staff only (SUPER_ADMIN and
+   * OPERATOR): the service returns 404 to portal roles before any lookup.
+   * Gated on `password.reveal` as well, and the service applies the same
+   * per-password check as reveal. Keyset-paginated: `limit` defaults to 25
+   * and is clamped to 1..100; `cursor` is the last row's id. Viewing this is
+   * a metadata read, so it writes no audit row.
+   */
+  @Get(':id/access-history')
+  @RequirePermission('password.reveal', { companyIdFrom: 'params.companyId' })
+  async accessHistory(
+    @CurrentUser() actor: AuthedUser,
+    @Param('companyId', new ParseUUIDPipe()) companyId: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Query('limit', new ParseIntPipe({ optional: true })) limit?: number,
+    @Query('cursor', new ParseUUIDPipe({ optional: true })) cursor?: string,
+  ) {
+    return this.passwords.listAccessHistory(actor, companyId, id, { limit, cursor });
+  }
+
   @Post()
   @RequirePermission('password.write', { companyIdFrom: 'params.companyId' })
   async create(
