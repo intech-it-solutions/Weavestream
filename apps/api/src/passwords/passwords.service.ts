@@ -12,10 +12,8 @@ import type {
   CreatePasswordFolderInput,
   PasswordFilterInput,
   PasswordRestoreField,
-  PasswordRequestField,
   PasswordShareField,
   RevealPasswordInput,
-  SubmitPasswordLinkInput,
   TotpConfigInput,
   UpdatePasswordFolderInput,
   UpdatePasswordInput,
@@ -113,6 +111,7 @@ export interface PasswordLinkTarget {
   name: string;
   archivedAt: Date | null;
   requireReasonToView: boolean;
+  updatedAt: Date;
 }
 
 /** Decrypted content of a SHARE link view. `totp` is a code, not the secret. */
@@ -123,17 +122,6 @@ export interface ShareLinkRevealPayload {
   notes?: string | null;
   totp?: PasswordTotpPayload | null;
 }
-
-/** The link row fields `applyLinkSubmission` needs. */
-export interface LinkSubmissionTarget {
-  id: string;
-  companyId: string;
-  passwordId: string;
-  createdById: string;
-  fields: string[];
-}
-
-export const LINK_SUBMISSION_CHANGE_REASON = 'Submitted by customer via request link';
 
 export interface PasswordTotpPayload {
   code: string;
@@ -1028,21 +1016,24 @@ export class PasswordsService {
       name: row.name,
       archivedAt: row.archivedAt,
       requireReasonToView: row.requireReasonToView,
+      updatedAt: row.updatedAt,
     };
   }
 
   /**
    * Decrypts what a SHARE link may show: always the password, plus the
    * fields the creator chose. TOTP is the current code, never the secret.
-   * Called only after the link's view was consumed. A password that is gone
-   * or archived reads as an unavailable link.
+   * Runs inside the same transaction (`db`) that consumed the view, so a
+   * decrypt failure rolls the view back. A password that is gone or archived
+   * reads as an unavailable link (and rolls the view back too).
    */
   async revealForShareLink(
+    db: Pick<Prisma.TransactionClient, 'password'>,
     companyId: string,
     passwordId: string,
     fields: readonly PasswordShareField[],
   ): Promise<ShareLinkRevealPayload> {
-    const row = await this.prisma.password.findFirst({
+    const row = await db.password.findFirst({
       where: { id: passwordId, companyId },
     });
     if (!row || row.archivedAt) throw linkUnavailable();
@@ -1066,204 +1057,6 @@ export class PasswordsService {
         : null;
     }
     return out;
-  }
-
-  /**
-   * Applies what a customer submitted through a REQUEST link.
-   *
-   * Deliberately NOT a call into `applyUpdate`: that method is built around
-   * a signed-in actor (read gate, change-comparison oracle rules, a detail
-   * response with decrypted fields). The customer has none of that and gets
-   * nothing back, so this is a narrow write with the same guarantees where
-   * they matter: an optimistic-concurrency write, an append-only
-   * `PasswordVersion` (old values stay restorable), strength re-score,
-   * rotation stamp, HIBP enqueue and a `password.updated` audit row.
-   *
-   * The link is consumed in the SAME transaction as the write, so a failed
-   * write never spends the link and a spent link never lacks its write.
-   * The change is attributed to `link.createdById` (the version and password
-   * FKs are non-null); the audit row has no actor and names the link.
-   *
-   * Every requested field must be supplied and nothing else may be: the
-   * link grants write access to exactly the fields staff chose.
-   */
-  async applyLinkSubmission(
-    link: LinkSubmissionTarget,
-    input: SubmitPasswordLinkInput,
-    meta: AuditMeta,
-  ): Promise<{ changedFields: VersionedField[] }> {
-    const supplied = (Object.keys(input) as PasswordRequestField[]).filter(
-      (k) => input[k] !== undefined,
-    );
-    const requested = new Set<string>(link.fields);
-    const unrequested = supplied.filter((k) => !requested.has(k));
-    const missing = link.fields.filter((k) => !supplied.includes(k as PasswordRequestField));
-    if (unrequested.length > 0 || missing.length > 0) {
-      throw new BadRequestException({
-        error: 'FieldsMismatch',
-        message: 'Send exactly the requested fields.',
-        ...(unrequested.length > 0 ? { unexpected: unrequested } : {}),
-        ...(missing.length > 0 ? { missing } : {}),
-      });
-    }
-
-    for (let attempt = 1; ; attempt += 1) {
-      try {
-        return await this.writeLinkSubmission(link, input, meta);
-      } catch (err) {
-        // Someone edited the password between our read and write. The
-        // transaction rolled back (the link is NOT spent), so re-read and
-        // try again a couple of times before giving up.
-        if (err instanceof ConflictException && attempt < 3) continue;
-        throw err;
-      }
-    }
-  }
-
-  private async writeLinkSubmission(
-    link: LinkSubmissionTarget,
-    input: SubmitPasswordLinkInput,
-    meta: AuditMeta,
-  ): Promise<{ changedFields: VersionedField[] }> {
-    const { companyId } = link;
-    const id = link.passwordId;
-    const existing = await this.prisma.password.findFirst({ where: { id, companyId } });
-    if (!existing || existing.archivedAt) throw linkUnavailable();
-
-    const data: Prisma.PasswordUncheckedUpdateManyInput = { updatedBy: link.createdById };
-    const changedFields: VersionedField[] = [];
-
-    if (input.username !== undefined && input.username !== existing.username) {
-      data.username = input.username;
-      changedFields.push('username');
-    }
-    if (input.url !== undefined && input.url !== existing.url) {
-      data.url = input.url;
-      changedFields.push('url');
-    }
-    // Secrets are re-encrypted with a fresh nonce, so a supplied secret is
-    // always written and always counts as changed. No comparison with the
-    // stored value: an anonymous caller must never get a match oracle.
-    if (input.password !== undefined) {
-      data.passwordCiphertext = this.crypto.encrypt(
-        input.password,
-        passwordVaultAad(companyId, id, 'password'),
-      );
-      data.lastRotatedAt = new Date();
-      changedFields.push('password');
-    }
-    if (input.notes !== undefined) {
-      data.notesCiphertext = this.encodeNotes(input.notes, companyId, id);
-      changedFields.push('notes');
-    }
-    if (input.totp !== undefined) {
-      const block: TotpConfigInput = input.totp;
-      data.totpSecretCiphertext = this.crypto.encrypt(
-        block.secret,
-        passwordVaultAad(companyId, id, 'totp'),
-      );
-      data.totpAlgorithm = block.algorithm;
-      data.totpDigits = block.digits;
-      data.totpPeriod = block.period;
-      changedFields.push('totpSecret');
-    }
-
-    // Strength is scored against the name, username and URL. Re-score when
-    // the password or that context changed; the score never reaches the
-    // customer (the response is `{ ok: true }`).
-    const contextChanged = changedFields.includes('username') || changedFields.includes('url');
-    if (input.password !== undefined || contextChanged) {
-      const plain =
-        input.password ??
-        this.tryDecryptSecret(
-          existing.passwordCiphertext,
-          passwordVaultAad(companyId, id, 'password'),
-        );
-      if (plain !== null) {
-        data.passwordStrength = computePasswordStrength(plain, [
-          existing.name,
-          (data.username as string | undefined) ?? existing.username ?? '',
-          (data.url as string | undefined) ?? existing.url ?? '',
-        ]);
-      }
-    }
-
-    const now = new Date();
-    await this.prisma.$transaction(async (tx) => {
-      // Single use, decided by the database: only one concurrent submit can
-      // flip this row. Throwing rolls the whole transaction back.
-      const consumed = await tx.passwordShareLink.updateMany({
-        where: {
-          id: link.id,
-          companyId,
-          passwordId: id,
-          kind: 'REQUEST',
-          revokedAt: null,
-          expiresAt: { gt: now },
-          viewCount: 0,
-        },
-        data: { viewCount: 1, consumedAt: now },
-      });
-      if (consumed.count === 0) throw linkUnavailable();
-
-      const { count } = await tx.password.updateMany({
-        where: { id, companyId, updatedAt: existing.updatedAt },
-        data,
-      });
-      if (count === 0) {
-        throw new ConflictException(
-          'This password changed while you were saving. Try again.',
-        );
-      }
-      if (changedFields.length > 0) {
-        const fresh = await tx.password.findFirstOrThrow({ where: { id, companyId } });
-        const maxVersion = await tx.passwordVersion.aggregate({
-          where: { passwordId: id },
-          _max: { version: true },
-        });
-        await tx.passwordVersion.create({
-          data: {
-            passwordId: fresh.id,
-            companyId,
-            version: (maxVersion._max.version ?? 0) + 1,
-            name: fresh.name,
-            username: fresh.username,
-            url: fresh.url,
-            notesCiphertext: fresh.notesCiphertext,
-            passwordCiphertext: fresh.passwordCiphertext,
-            totpSecretCiphertext: fresh.totpSecretCiphertext,
-            totpAlgorithm: fresh.totpAlgorithm,
-            totpDigits: fresh.totpDigits,
-            totpPeriod: fresh.totpPeriod,
-            changedFields,
-            changedBy: link.createdById,
-            changeReason: LINK_SUBMISSION_CHANGE_REASON,
-          },
-        });
-      }
-    });
-
-    await this.audit.log({
-      actorId: null,
-      action: AUDIT_ACTIONS.password.update,
-      entityType: 'Password',
-      entityId: id,
-      companyId,
-      ip: meta.ip,
-      userAgent: meta.userAgent,
-      before: { changedFields: [] },
-      after: {
-        changedFields,
-        metaChanges: {},
-        changeReason: LINK_SUBMISSION_CHANGE_REASON,
-        viaLinkId: link.id,
-      },
-    });
-
-    if (changedFields.includes('password') && input.password) {
-      this.enqueuePwnedCheck(id, companyId, input.password);
-    }
-    return { changedFields };
   }
 
   // ------------------------------------------------------------------

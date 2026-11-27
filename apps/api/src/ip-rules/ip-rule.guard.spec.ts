@@ -166,6 +166,21 @@ describe('IpRuleGuard', () => {
     );
   });
 
+  it('does not report a share/request link token that reached the path', async () => {
+    // Obviously fictional token-shaped text; do not "fix" it into a real one.
+    const fake = 'FAKE-TOKEN-do-not-use-0123456789abcdefghijklmnopq';
+    const { guard, service } = makeGuard(async () => [
+      { cidr: '203.0.113.0/24', action: 'DENY', priority: 7 },
+    ]);
+    const ctx = ctxFor('203.0.113.5');
+    (ctx.switchToHttp().getRequest() as { originalUrl: string }).originalUrl =
+      `/api/v1/public/password-links/${fake}?x=1`;
+    await expect(guard.canActivate(ctx)).rejects.toThrow(ForbiddenException);
+    const reported = service.recordBlockedRequest.mock.calls[0]?.[0] as { path: string };
+    expect(reported.path).not.toContain(fake);
+    expect(reported.path).toContain('/api/v1/public/password-links/');
+  });
+
   it('passes the normalized IP to the report (IPv4-mapped IPv6)', async () => {
     const { guard, service } = makeGuard(async () => [
       { cidr: '192.168.1.50/32', action: 'DENY', priority: 1 },

@@ -1,228 +1,29 @@
-import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Logger, NotFoundException } from '@nestjs/common';
 import { authenticator } from 'otplib';
 import { createPasswordLinkSchema, submitPasswordLinkSchema } from '@weavestream/shared';
 import { PasswordLinksService, linkStatus } from './password-links.service.js';
-import { PasswordsService } from './passwords.service.js';
-import { FULL_PASSWORD_ACCESS, NO_PASSWORD_ACCESS } from './password-access-policy.js';
-import type { AuthedUser } from '../common/current-user.decorator.js';
+import { NO_PASSWORD_ACCESS } from './password-access-policy.js';
+import {
+  CO_ID,
+  CREATOR_ID,
+  META,
+  OPERATOR,
+  PW_ID,
+  TOTP_SECRET,
+  expectUnavailable,
+  harness,
+  requestInput,
+  shareInput,
+  tokenOf,
+  type Harness,
+} from './password-links.testing.js';
 
 /**
- * Share links and request links. The service under test runs against a real
- * `PasswordsService` (so the decrypt and write paths are the real ones) over
- * hand-rolled in-memory fakes of Prisma, crypto, audit, settings, RBAC and
- * email. DB-backed specs are opt-in and not used here.
- *
- * Sentinel secrets below are obviously fictional test values.
+ * Share links and request links: tokens, creation, the anonymous endpoints,
+ * and the creator-authority re-check. The review queue has its own spec
+ * (`password-submissions.service.spec.ts`). The in-memory fakes live in
+ * `password-links.testing.ts`.
  */
-
-const META = { ip: '203.0.113.9', userAgent: 'jest' };
-const PW_ID = '11111111-1111-4111-8111-111111111111';
-const CO_ID = '22222222-2222-4222-8222-222222222222';
-const CREATOR_ID = '33333333-3333-4333-8333-333333333333';
-const TOTP_SECRET = 'JBSWY3DPEHPK3PXP'; // RFC example secret, not a real credential
-
-const OPERATOR: AuthedUser = {
-  id: CREATOR_ID,
-  email: 'op@acme.test',
-  role: 'OPERATOR',
-  globalAccess: 'FULL',
-  platformCapabilities: [],
-  sessionId: 'sess-op',
-  mfaEnforcementCompletedAt: new Date(),
-  mfaPending: false,
-  passwordAccess: FULL_PASSWORD_ACCESS,
-};
-
-type Row = Record<string, unknown>;
-
-function matches(row: Row, where: Row): boolean {
-  return Object.entries(where).every(([key, cond]) => {
-    const value = row[key];
-    if (cond === undefined) return true;
-    if (cond === null) return value === null || value === undefined;
-    if (cond instanceof Date) return value instanceof Date && value.getTime() === cond.getTime();
-    if (typeof cond === 'object') {
-      const c = cond as { gt?: Date | number; lt?: Date | number };
-      if (c.gt !== undefined) return (value as Date | number) > c.gt;
-      if (c.lt !== undefined) return (value as Date | number) < c.lt;
-      return true;
-    }
-    return value === cond;
-  });
-}
-
-function applyData(row: Row, data: Row): void {
-  for (const [k, v] of Object.entries(data)) {
-    if (v && typeof v === 'object' && !(v instanceof Date) && 'increment' in v) {
-      row[k] = (row[k] as number) + (v as { increment: number }).increment;
-    } else {
-      row[k] = v;
-    }
-  }
-}
-
-function harness(opts: { switchOn?: boolean; password?: Row; creatorActive?: boolean } = {}) {
-  const created = new Date('2026-01-01T00:00:00Z');
-  const passwords: Row[] = [
-    {
-      id: PW_ID,
-      companyId: CO_ID,
-      name: 'Acme VPN',
-      username: 'ops@acme.test',
-      url: 'https://vpn.acme.test',
-      notesCiphertext: 'ENC(door code 0000)',
-      passwordCiphertext: 'ENC(sentinel-pass-1)',
-      totpSecretCiphertext: `ENC(${TOTP_SECRET})`,
-      totpAlgorithm: 'SHA1',
-      totpDigits: 6,
-      totpPeriod: 30,
-      passwordStrength: 3,
-      lastRotatedAt: created,
-      requireReasonToView: false,
-      restrictedToUserIds: [],
-      visibleToClients: false,
-      archivedAt: null,
-      createdBy: CREATOR_ID,
-      updatedBy: CREATOR_ID,
-      createdAt: created,
-      updatedAt: created,
-      ...opts.password,
-    },
-  ];
-  const links: Row[] = [];
-  const versions: Row[] = [];
-  let seq = 0;
-  const creator = { id: CREATOR_ID, name: 'Olive Operator', isActive: opts.creatorActive ?? true };
-
-  const withRels = (l: Row) => ({
-    ...l,
-    creator,
-    password: { name: passwords[0]?.name, archivedAt: passwords[0]?.archivedAt },
-  });
-
-  const prisma: Record<string, unknown> = {
-    password: {
-      findFirst: async (a: { where: Row }) => passwords.find((p) => matches(p, a.where)) ?? null,
-      findFirstOrThrow: async (a: { where: Row }) => {
-        const r = passwords.find((p) => matches(p, a.where));
-        if (!r) throw new Error('nf');
-        return r;
-      },
-      updateMany: async (a: { where: Row; data: Row }) => {
-        let count = 0;
-        for (const r of passwords) {
-          if (matches(r, a.where)) {
-            applyData(r, a.data);
-            r.updatedAt = new Date(Date.now() + 1000 * ++seq);
-            count += 1;
-          }
-        }
-        return { count };
-      },
-    },
-    passwordVersion: {
-      aggregate: async () => ({
-        _max: { version: versions.length ? Math.max(...versions.map((v) => v.version as number)) : null },
-      }),
-      create: async (a: { data: Row }) => {
-        versions.push({ ...a.data });
-        return a.data;
-      },
-    },
-    passwordShareLink: {
-      create: async (a: { data: Row }) => {
-        const row: Row = {
-          id: `44444444-4444-4444-8444-44444444444${++seq}`,
-          viewCount: 0,
-          createdAt: new Date(),
-          revokedAt: null,
-          revokedById: null,
-          consumedAt: null,
-          ...a.data,
-        };
-        links.push(row);
-        return withRels(row);
-      },
-      findMany: async (a: { where: Row }) => links.filter((l) => matches(l, a.where)).map(withRels),
-      findFirst: async (a: { where: Row }) => links.find((l) => matches(l, a.where)) ?? null,
-      findUnique: async (a: { where: { tokenHash?: string; id?: string } }) => {
-        const l = links.find((x) =>
-          a.where.tokenHash ? x.tokenHash === a.where.tokenHash : x.id === a.where.id,
-        );
-        return l ? withRels(l) : null;
-      },
-      findUniqueOrThrow: async (a: { where: { id: string } }) => {
-        const l = links.find((x) => x.id === a.where.id);
-        if (!l) throw new Error('nf');
-        return l;
-      },
-      updateMany: async (a: { where: Row; data: Row }) => {
-        let count = 0;
-        for (const l of links) {
-          if (matches(l, a.where)) {
-            applyData(l, a.data);
-            count += 1;
-          }
-        }
-        return { count };
-      },
-    },
-    user: {
-      findUnique: async () => ({ email: 'op@acme.test', isActive: true }),
-    },
-    $transaction: async (fn: (tx: unknown) => Promise<unknown>) => fn(prisma),
-  };
-
-  const audit = { log: jest.fn().mockResolvedValue(undefined) };
-  const crypto = {
-    encrypt: jest.fn((v: string) => `ENC(${v})`),
-    decrypt: jest.fn((blob: string) => (blob.startsWith('ENC(') ? blob.slice(4, -1) : blob)),
-  };
-  const queues = { enqueuePwnedCheck: jest.fn().mockResolvedValue('job') };
-  const passwordsSvc = new PasswordsService(
-    prisma as never,
-    audit as never,
-    crypto as never,
-    { values: { HIBP_ENABLED: false } } as never,
-    queues as never,
-    { isStarred: jest.fn() } as never,
-  );
-  const state = { switchOn: opts.switchOn ?? true };
-  const settings = { passwordShareLinksEnabled: jest.fn(async () => state.switchOn) };
-  const denied = new Set<string>();
-  const permissions = {
-    can: jest.fn(async (_u: unknown, action: string) => ({ allowed: !denied.has(action) })),
-  };
-  const email = { send: jest.fn().mockResolvedValue(undefined) };
-  const svc = new PasswordLinksService(
-    prisma as never,
-    audit as never,
-    { values: { APP_URL: 'https://ws.example.test/' } } as never,
-    settings as never,
-    passwordsSvc,
-    permissions as never,
-    email as never,
-  );
-  return { svc, passwords, links, versions, audit, state, denied, permissions, email, queues };
-}
-
-const tokenOf = (url: string): string => url.split('/').pop() as string;
-const shareInput = (extra: Record<string, unknown> = {}) =>
-  createPasswordLinkSchema.parse({ kind: 'share', ...extra });
-const requestInput = (extra: Record<string, unknown> = {}) =>
-  createPasswordLinkSchema.parse({ kind: 'request', fields: ['password'], ...extra });
-
-async function expectUnavailable(p: Promise<unknown>): Promise<void> {
-  const err = await p.then(
-    () => null,
-    (e: unknown) => e,
-  );
-  expect(err).toBeInstanceOf(NotFoundException);
-  expect((err as NotFoundException).getResponse()).toEqual({
-    error: 'LinkUnavailable',
-    message: 'This link is not available.',
-  });
-}
 
 describe('PasswordLinksService: tokens', () => {
   it('hashes with SHA-256 hex and never stores or audits the token', async () => {
@@ -244,7 +45,7 @@ describe('PasswordLinksService: tokens', () => {
     await expectUnavailable(h.svc.publicMeta('short'));
     await expectUnavailable(h.svc.publicMeta('x'.repeat(500)));
     await expectUnavailable(h.svc.publicReveal('A'.repeat(43), META));
-    await expectUnavailable(h.svc.publicSubmit('A'.repeat(43), { password: 'x' }, META));
+    await expectUnavailable(h.svc.publicSubmit({ token: 'A'.repeat(43), password: 'x' }, META));
   });
 });
 
@@ -317,14 +118,14 @@ describe('PasswordLinksService: create', () => {
     const h = harness();
     const before = Date.now();
     const share = await h.svc.create(OPERATOR, CO_ID, PW_ID, shareInput(), META);
-    expect(share.url.startsWith('https://ws.example.test/s/')).toBe(true);
+    expect(share.url.startsWith('https://ws.example.test/s#')).toBe(true);
     expect(share.link).toMatchObject({ kind: 'SHARE', maxViews: 1, viewCount: 0, status: 'active', fields: [] });
     const exp = new Date(share.link.expiresAt).getTime() - before;
     expect(exp).toBeGreaterThan(23.9 * 3600_000);
     expect(exp).toBeLessThan(24.1 * 3600_000);
 
     const req = await h.svc.create(OPERATOR, CO_ID, PW_ID, requestInput(), META);
-    expect(req.url.startsWith('https://ws.example.test/r/')).toBe(true);
+    expect(req.url.startsWith('https://ws.example.test/r#')).toBe(true);
     const exp2 = new Date(req.link.expiresAt).getTime() - before;
     expect(exp2).toBeGreaterThan(71.9 * 3600_000);
     expect(exp2).toBeLessThan(72.1 * 3600_000);
@@ -371,7 +172,7 @@ describe('PasswordLinksService: shared schemas', () => {
 });
 
 describe('PasswordLinksService: public share', () => {
-  async function shareLink(h: ReturnType<typeof harness>, extra: Record<string, unknown> = {}) {
+  async function shareLink(h: Harness, extra: Record<string, unknown> = {}) {
     const { url } = await h.svc.create(OPERATOR, CO_ID, PW_ID, shareInput(extra), META);
     h.audit.log.mockClear();
     return tokenOf(url);
@@ -457,10 +258,10 @@ describe('PasswordLinksService: public share', () => {
   });
 
   it.each([
-    ['expired', (h: ReturnType<typeof harness>) => void (h.links[0]!.expiresAt = new Date(Date.now() - 1000))],
-    ['revoked', (h: ReturnType<typeof harness>) => void (h.links[0]!.revokedAt = new Date())],
-    ['switch off', (h: ReturnType<typeof harness>) => void (h.state.switchOn = false)],
-    ['archived password', (h: ReturnType<typeof harness>) => void (h.passwords[0]!.archivedAt = new Date())],
+    ['expired', (h: Harness) => void (h.links[0]!.expiresAt = new Date(Date.now() - 1000))],
+    ['revoked', (h: Harness) => void (h.links[0]!.revokedAt = new Date())],
+    ['switch off', (h: Harness) => void (h.state.switchOn = false)],
+    ['archived password', (h: Harness) => void (h.passwords[0]!.archivedAt = new Date())],
   ])('a %s link answers every public call with the same 404', async (_name, kill) => {
     const h = harness();
     const token = await shareLink(h);
@@ -480,19 +281,19 @@ describe('PasswordLinksService: public share', () => {
   it('a share token cannot be used on the submit endpoint', async () => {
     const h = harness();
     const token = await shareLink(h);
-    await expectUnavailable(h.svc.publicSubmit(token, { password: 'x' }, META));
+    await expectUnavailable(h.svc.publicSubmit({ token, password: 'x' }, META));
     expect(h.passwords[0]?.passwordCiphertext).toBe('ENC(sentinel-pass-1)');
   });
 });
 
-describe('PasswordLinksService: public request', () => {
-  async function requestLink(h: ReturnType<typeof harness>, fields: string[], extra: Record<string, unknown> = {}) {
+describe('PasswordLinksService: public request (review queue)', () => {
+  async function requestLink(h: Harness, fields: string[], extra: Record<string, unknown> = {}) {
     const { url } = await h.svc.create(OPERATOR, CO_ID, PW_ID, requestInput({ fields, ...extra }), META);
     h.audit.log.mockClear();
     return tokenOf(url);
   }
 
-  it('GET returns the fields and message but no name and no existing data', async () => {
+  it('lookup returns the fields and message but no name and no existing data', async () => {
     const h = harness();
     const token = await requestLink(h, ['password', 'username'], { message: 'Please fill in' });
     const meta = await h.svc.publicMeta(token);
@@ -513,57 +314,77 @@ describe('PasswordLinksService: public request', () => {
   it('rejects unrequested and missing fields with 400 and does not consume the link', async () => {
     const h = harness();
     const token = await requestLink(h, ['username']);
-    await expect(h.svc.publicSubmit(token, { username: 'new', password: 'sneaky' }, META)).rejects.toMatchObject({
+    await expect(
+      h.svc.publicSubmit({ token, username: 'new', password: 'sneaky' }, META),
+    ).rejects.toMatchObject({
       response: { error: 'FieldsMismatch', unexpected: ['password'] },
     });
-    await expect(h.svc.publicSubmit(token, {}, META)).rejects.toMatchObject({
+    await expect(h.svc.publicSubmit({ token }, META)).rejects.toMatchObject({
       response: { error: 'FieldsMismatch', missing: ['username'] },
     });
     expect(h.links[0]?.viewCount).toBe(0);
+    expect(h.submissions).toHaveLength(0);
     expect(h.passwords[0]?.passwordCiphertext).toBe('ENC(sentinel-pass-1)');
-    expect(h.versions).toHaveLength(0);
   });
 
-  it('writes the values, appends a PasswordVersion and never echoes input', async () => {
+  it('creates a PENDING submission and never touches the password', async () => {
     const h = harness();
-    const token = await requestLink(h, ['password', 'username', 'totp', 'notes']);
-    const input = {
-      password: 'sentinel-new-pass',
-      username: 'customer@acme.test',
-      notes: 'sentinel notes',
-      totp: submitPasswordLinkSchema.parse({ totp: { secret: TOTP_SECRET } }).totp!,
-    };
-    const out = await h.svc.publicSubmit(token, input, META);
+    const token = await requestLink(h, ['password', 'username', 'totp', 'notes', 'url']);
+    const before = JSON.stringify(h.passwords[0]);
+    const totp = submitPasswordLinkSchema.parse({ totp: { secret: TOTP_SECRET } }).totp!;
+    const out = await h.svc.publicSubmit(
+      {
+        token,
+        password: 'sentinel-new-pass',
+        username: 'customer@acme.test',
+        notes: 'sentinel notes',
+        url: 'https://new.acme.test',
+        totp,
+      },
+      META,
+    );
 
     expect(out).toEqual({ ok: true });
     expect(JSON.stringify(out)).not.toContain('sentinel');
 
-    const row = h.passwords[0]!;
-    expect(row.passwordCiphertext).toBe('ENC(sentinel-new-pass)');
-    expect(row.username).toBe('customer@acme.test');
-    expect(row.notesCiphertext).toBe('ENC(sentinel notes)');
-    expect(row.updatedBy).toBe(CREATOR_ID);
+    // The password row, its history and its audit trail are untouched.
+    expect(JSON.stringify(h.passwords[0])).toBe(before);
+    expect(h.versions).toHaveLength(0);
+    expect(h.queues.enqueuePwnedCheck).not.toHaveBeenCalled();
 
-    expect(h.versions).toHaveLength(1);
-    expect(h.versions[0]).toMatchObject({
-      version: 1,
-      changedBy: CREATOR_ID,
-      changeReason: 'Submitted by customer via request link',
-      changedFields: expect.arrayContaining(['password', 'username', 'notes', 'totpSecret']),
-      passwordCiphertext: 'ENC(sentinel-new-pass)',
+    expect(h.submissions).toHaveLength(1);
+    const sub = h.submissions[0]!;
+    expect(sub).toMatchObject({
+      companyId: CO_ID,
+      passwordId: PW_ID,
+      linkId: h.links[0]?.id,
+      status: 'PENDING',
+      submitterIp: META.ip,
+      totpAlgorithm: 'SHA1',
+      totpDigits: 6,
+      totpPeriod: 30,
     });
-    // the audit rows carry no values
-    expect(JSON.stringify(h.audit.log.mock.calls)).not.toContain('sentinel');
-    expect(h.queues.enqueuePwnedCheck).not.toHaveBeenCalled(); // HIBP off in this harness
+    expect([...(sub.fields as string[])].sort()).toEqual(['notes', 'password', 'totp', 'url', 'username']);
+
+    // Every value is ciphertext bound to (company, submission, field).
+    const aad = (f: string) => `password-submission:${CO_ID}:${sub.id as string}:${f}`;
+    expect(sub.passwordCiphertext).toBe(`ENC(sentinel-new-pass)@${aad('password')}`);
+    expect(sub.usernameCiphertext).toBe(`ENC(customer@acme.test)@${aad('username')}`);
+    expect(sub.urlCiphertext).toBe(`ENC(https://new.acme.test)@${aad('url')}`);
+    expect(sub.notesCiphertext).toBe(`ENC(sentinel notes)@${aad('notes')}`);
+    expect(sub.totpSecretCiphertext).toBe(`ENC(${TOTP_SECRET})@${aad('totp')}`);
+    // A different AAD (another submission, tenant or field) cannot decrypt it.
+    expect(() =>
+      h.crypto.decrypt(sub.passwordCiphertext as string, `password-submission:${CO_ID}:other:password`),
+    ).toThrow();
   });
 
-  it('is single use: a second submit is 404 and changes nothing', async () => {
+  it('is single use: a second submit is 404 and adds nothing', async () => {
     const h = harness();
     const token = await requestLink(h, ['password']);
-    await h.svc.publicSubmit(token, { password: 'first-sentinel' }, META);
-    await expectUnavailable(h.svc.publicSubmit(token, { password: 'second-sentinel' }, META));
-    expect(h.passwords[0]?.passwordCiphertext).toBe('ENC(first-sentinel)');
-    expect(h.versions).toHaveLength(1);
+    await h.svc.publicSubmit({ token, password: 'first-sentinel' }, META);
+    await expectUnavailable(h.svc.publicSubmit({ token, password: 'second-sentinel' }, META));
+    expect(h.submissions).toHaveLength(1);
     expect(h.links[0]?.consumedAt).toBeInstanceOf(Date);
     await expectUnavailable(h.svc.publicMeta(token));
   });
@@ -572,58 +393,257 @@ describe('PasswordLinksService: public request', () => {
     const h = harness();
     const token = await requestLink(h, ['password']);
     const results = await Promise.allSettled([
-      h.svc.publicSubmit(token, { password: 'a-sentinel' }, META),
-      h.svc.publicSubmit(token, { password: 'b-sentinel' }, META),
+      h.svc.publicSubmit({ token, password: 'a-sentinel' }, META),
+      h.svc.publicSubmit({ token, password: 'b-sentinel' }, META),
     ]);
     expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
-    expect(h.versions).toHaveLength(1);
+    expect(h.submissions).toHaveLength(1);
   });
 
-  it('audits the submission with a null actor and the normal password.updated row', async () => {
+  it('re-checks availability inside the submit transaction (L2): a link revoked at that moment lands nothing', async () => {
     const h = harness();
     const token = await requestLink(h, ['password']);
-    await h.svc.publicSubmit(token, { password: 'audited-sentinel' }, META);
-    const rows = h.audit.log.mock.calls.map((c) => c[0] as Record<string, unknown>);
-    const actions = rows.map((r) => r.action);
-    expect(actions).toEqual(['password.updated', 'password.share_link.submitted']);
-    expect(rows[0]).toMatchObject({ actorId: null, entityId: PW_ID, companyId: CO_ID });
-    expect(rows[1]).toMatchObject({
-      actorId: null,
-      ip: META.ip,
-      after: { changedFields: ['password'], ip: META.ip },
+    h.hooks.beforeTx = () => {
+      h.links[0]!.revokedAt = new Date();
+    };
+    await expectUnavailable(h.svc.publicSubmit({ token, password: 'race-sentinel' }, META));
+    expect(h.submissions).toHaveLength(0);
+    expect(h.links[0]?.consumedAt).toBeNull();
+    expect(h.audit.log).not.toHaveBeenCalled();
+  });
+
+  it('a failed insert rolls the consume back, so the customer can retry', async () => {
+    const h = harness();
+    const token = await requestLink(h, ['password']);
+    h.crypto.encrypt.mockImplementationOnce(() => {
+      throw new Error('kms down');
     });
+    await expect(h.svc.publicSubmit({ token, password: 'retry-sentinel' }, META)).rejects.toThrow('kms down');
+    expect(h.links[0]?.viewCount).toBe(0);
+    expect(h.links[0]?.consumedAt).toBeNull();
+    await expect(h.svc.publicSubmit({ token, password: 'retry-sentinel' }, META)).resolves.toEqual({ ok: true });
+    expect(h.submissions).toHaveLength(1);
+  });
+
+  it('audits the submission with a null actor, field names and the ip: no values, no password.updated', async () => {
+    const h = harness();
+    const token = await requestLink(h, ['password', 'notes']);
+    await h.svc.publicSubmit({ token, password: 'audited-sentinel', notes: 'note-sentinel' }, META);
+    const rows = h.audit.log.mock.calls.map((c) => c[0] as Record<string, unknown>);
+    expect(rows.map((r) => r.action)).toEqual(['password.share_link.submitted']);
+    expect(rows[0]).toMatchObject({
+      actorId: null,
+      entityId: PW_ID,
+      companyId: CO_ID,
+      ip: META.ip,
+      after: { linkId: h.links[0]?.id, submissionId: h.submissions[0]?.id, ip: META.ip },
+    });
+    expect((rows[0]!.after as { fields: string[] }).fields.sort()).toEqual(['notes', 'password']);
+    expect(JSON.stringify(rows)).not.toContain('sentinel');
   });
 
   it('emails the creator text-only, and stays quiet when SMTP is not configured', async () => {
     const h = harness();
     const token = await requestLink(h, ['password']);
-    await h.svc.publicSubmit(token, { password: 'mail-sentinel' }, META);
+    await h.svc.publicSubmit({ token, password: 'mail-sentinel' }, META);
     expect(h.email.send).toHaveBeenCalledTimes(1);
     const sent = h.email.send.mock.calls[0]?.[0] as { to: string; text: string; html?: string };
     expect(sent.to).toBe('op@acme.test');
     expect(sent.html).toBeUndefined();
+    expect(sent.text).toContain('Acme VPN');
     expect(sent.text).not.toContain('mail-sentinel');
 
     const { EmailNotConfiguredError } = await import('../email/email-settings.service.js');
     const h2 = harness();
     h2.email.send.mockRejectedValueOnce(new EmailNotConfiguredError('off'));
     const t2 = await requestLink(h2, ['password']);
-    await expect(h2.svc.publicSubmit(t2, { password: 'x-sentinel' }, META)).resolves.toEqual({ ok: true });
+    await expect(h2.svc.publicSubmit({ token: t2, password: 'x-sentinel' }, META)).resolves.toEqual({ ok: true });
   });
 
   it.each([
-    ['expired', (h: ReturnType<typeof harness>) => void (h.links[0]!.expiresAt = new Date(Date.now() - 1000))],
-    ['revoked', (h: ReturnType<typeof harness>) => void (h.links[0]!.revokedAt = new Date())],
-    ['switch off', (h: ReturnType<typeof harness>) => void (h.state.switchOn = false)],
-    ['archived password', (h: ReturnType<typeof harness>) => void (h.passwords[0]!.archivedAt = new Date())],
-  ])('a %s request link is 404 and writes nothing', async (_name, kill) => {
+    ['expired', (h: Harness) => void (h.links[0]!.expiresAt = new Date(Date.now() - 1000))],
+    ['revoked', (h: Harness) => void (h.links[0]!.revokedAt = new Date())],
+    ['switch off', (h: Harness) => void (h.state.switchOn = false)],
+    ['archived password', (h: Harness) => void (h.passwords[0]!.archivedAt = new Date())],
+  ])('a %s request link is 404 and records nothing', async (_name, kill) => {
     const h = harness();
     const token = await requestLink(h, ['password']);
     kill(h);
     await expectUnavailable(h.svc.publicMeta(token));
-    await expectUnavailable(h.svc.publicSubmit(token, { password: 'dead-sentinel' }, META));
-    expect(h.passwords[0]?.passwordCiphertext).toBe('ENC(sentinel-pass-1)');
-    expect(h.versions).toHaveLength(0);
+    await expectUnavailable(h.svc.publicSubmit({ token, password: 'dead-sentinel' }, META));
+    expect(h.submissions).toHaveLength(0);
+  });
+});
+
+describe('PasswordLinksService: creator authority is re-checked on every use (M1)', () => {
+  type Setup = (h: Harness) => void;
+  const kills: Array<[string, 'share' | 'request' | 'both', Setup]> = [
+    ['the creator was deactivated', 'both', (h) => void (h.creator.isActive = false)],
+    ['the creator lost password.reveal', 'share', (h) => void h.denied.add('password.reveal')],
+    ['the creator lost password.write', 'request', (h) => void h.denied.add('password.write')],
+    [
+      'the creator is no longer on the password allow-list',
+      'both',
+      (h) => void (h.passwords[0]!.restrictedToUserIds = ['someone-else']),
+    ],
+    ['the creator became a client-portal user', 'both', (h) => void (h.creator.role = 'CLIENT_USER')],
+    [
+      'the password now requires a reason to view',
+      'share',
+      (h) => void (h.passwords[0]!.requireReasonToView = true),
+    ],
+  ];
+
+  it.each(kills.filter(([, k]) => k !== 'request'))(
+    'share link: dead when %s',
+    async (_name, _kind, kill) => {
+      const h = harness();
+      const { url } = await h.svc.create(OPERATOR, CO_ID, PW_ID, shareInput({ fields: ['username'] }), META);
+      const token = tokenOf(url);
+      await expect(h.svc.publicMeta(token)).resolves.toMatchObject({ kind: 'share' });
+      kill(h);
+      h.audit.log.mockClear();
+      await expectUnavailable(h.svc.publicMeta(token));
+      await expectUnavailable(h.svc.publicReveal(token, META));
+      expect(h.links[0]?.viewCount).toBe(0);
+      expect(h.audit.log).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(kills.filter(([, k]) => k !== 'share'))(
+    'request link: dead when %s',
+    async (_name, kind, kill) => {
+      const h = harness();
+      const { url } = await h.svc.create(OPERATOR, CO_ID, PW_ID, requestInput(), META);
+      const token = tokenOf(url);
+      kill(h);
+      await expectUnavailable(h.svc.publicMeta(token));
+      await expectUnavailable(h.svc.publicSubmit({ token, password: 'x-sentinel' }, META));
+      expect(kind).toBeDefined();
+      expect(h.submissions).toHaveLength(0);
+      expect(h.links[0]?.viewCount).toBe(0);
+    },
+  );
+
+  it('a request link survives the password becoming requireReasonToView (it only submits for review)', async () => {
+    const h = harness();
+    const { url } = await h.svc.create(OPERATOR, CO_ID, PW_ID, requestInput(), META);
+    h.passwords[0]!.requireReasonToView = true;
+    await expect(h.svc.publicSubmit({ token: tokenOf(url), password: 'ok-sentinel' }, META)).resolves.toEqual({
+      ok: true,
+    });
+  });
+
+  it('checks the kind-specific permission for the creator', async () => {
+    const h = harness();
+    const share = await h.svc.create(OPERATOR, CO_ID, PW_ID, shareInput(), META);
+    const request = await h.svc.create(OPERATOR, CO_ID, PW_ID, requestInput(), META);
+    h.permissions.can.mockClear();
+    await h.svc.publicMeta(tokenOf(share.url));
+    expect(h.permissions.can).toHaveBeenCalledWith(
+      expect.objectContaining({ id: CREATOR_ID }),
+      'password.reveal',
+      { companyId: CO_ID },
+    );
+    h.permissions.can.mockClear();
+    await h.svc.publicMeta(tokenOf(request.url));
+    expect(h.permissions.can).toHaveBeenCalledWith(
+      expect.objectContaining({ id: CREATOR_ID }),
+      'password.write',
+      { companyId: CO_ID },
+    );
+  });
+
+  it('honours the workspace password policy and a contractor membership that has expired', async () => {
+    const h = harness();
+    const { url } = await h.svc.create(OPERATOR, CO_ID, PW_ID, shareInput(), META);
+    const token = tokenOf(url);
+
+    // Only selected users may open entries without their own list, and the creator is not one.
+    h.state.policy = { mode: 'selected_users', userIds: [] };
+    await expectUnavailable(h.svc.publicMeta(token));
+
+    // An active `allow` membership override restores access...
+    h.state.memberships = [
+      { companyId: CO_ID, revokedAt: null, expiresAt: new Date(Date.now() + 3600_000), passwordAccess: 'allow' },
+    ];
+    await expect(h.svc.publicMeta(token)).resolves.toMatchObject({ kind: 'share' });
+
+    // ...until the membership expires (a contractor's access ends with it) or is revoked.
+    h.state.memberships = [
+      { companyId: CO_ID, revokedAt: null, expiresAt: new Date(Date.now() - 1000), passwordAccess: 'allow' },
+    ];
+    await expectUnavailable(h.svc.publicMeta(token));
+    h.state.memberships = [
+      { companyId: CO_ID, revokedAt: new Date(), expiresAt: null, passwordAccess: 'allow' },
+    ];
+    await expectUnavailable(h.svc.publicReveal(token, META));
+  });
+});
+
+describe('PasswordLinksService: reveal is atomic (L1)', () => {
+  it('a decrypt failure rolls the view back: no view is spent, nothing is audited', async () => {
+    const h = harness();
+    const { url } = await h.svc.create(OPERATOR, CO_ID, PW_ID, shareInput({ maxViews: 2 }), META);
+    const token = tokenOf(url);
+    h.audit.log.mockClear();
+    h.crypto.decrypt.mockImplementationOnce(() => {
+      throw new Error('key unavailable');
+    });
+    await expect(h.svc.publicReveal(token, META)).rejects.toThrow('key unavailable');
+    expect(h.links[0]?.viewCount).toBe(0);
+    expect(h.links[0]?.consumedAt).toBeNull();
+    expect(h.audit.log).not.toHaveBeenCalled();
+    // and the link still works afterwards
+    expect((await h.svc.publicReveal(token, META)).viewsLeft).toBe(1);
+  });
+
+  it('a link killed as the reveal starts spends no view', async () => {
+    const h = harness();
+    const { url } = await h.svc.create(OPERATOR, CO_ID, PW_ID, shareInput(), META);
+    h.hooks.beforeTx = () => {
+      h.passwords[0]!.archivedAt = new Date();
+    };
+    await expectUnavailable(h.svc.publicReveal(tokenOf(url), META));
+    expect(h.links[0]?.viewCount).toBe(0);
+  });
+});
+
+describe('PasswordLinksService: the token never reaches an audit row, a log call or a response', () => {
+  it('through create, lookup, reveal, a failed email and a rejected submit', async () => {
+    const h = harness();
+    const logs = (['log', 'warn', 'error', 'debug', 'verbose'] as const).map((m) =>
+      jest.spyOn(Logger.prototype, m).mockImplementation(() => undefined),
+    );
+    try {
+      const share = await h.svc.create(OPERATOR, CO_ID, PW_ID, shareInput({ fields: ['username'] }), META);
+      const request = await h.svc.create(OPERATOR, CO_ID, PW_ID, requestInput(), META);
+      const shareToken = tokenOf(share.url);
+      const requestToken = tokenOf(request.url);
+
+      const outputs: unknown[] = [];
+      outputs.push(await h.svc.publicMeta(shareToken));
+      outputs.push(await h.svc.publicReveal(shareToken, META));
+      outputs.push(await h.svc.publicMeta(requestToken));
+      outputs.push(await h.svc.list(OPERATOR, CO_ID, PW_ID));
+      await h.svc.publicSubmit({ token: requestToken, password: 'p-sentinel' }, META).catch((e: unknown) => e);
+      const err = await h.svc.publicSubmit({ token: requestToken, password: 'p-sentinel' }, META).catch((e: unknown) => e);
+      outputs.push((err as NotFoundException).getResponse());
+      h.email.send.mockRejectedValueOnce(new Error(`smtp refused ${requestToken}`));
+      const t3 = tokenOf((await h.svc.create(OPERATOR, CO_ID, PW_ID, requestInput(), META)).url);
+      await h.svc.publicSubmit({ token: t3, password: 'p2-sentinel' }, META);
+
+      const everything = JSON.stringify([
+        h.audit.log.mock.calls,
+        logs.map((l) => l.mock.calls),
+        outputs,
+        h.links.map((l) => ({ ...l })),
+        h.submissions,
+      ]);
+      for (const t of [shareToken, requestToken, t3]) expect(everything).not.toContain(t);
+    } finally {
+      logs.forEach((l) => l.mockRestore());
+    }
   });
 });
 
@@ -698,5 +718,64 @@ describe('PasswordLinksService: list and revoke', () => {
     const OTHER = '55555555-5555-4555-8555-555555555555';
     await expect(h.svc.list(OPERATOR, OTHER, PW_ID)).rejects.toBeInstanceOf(NotFoundException);
     await expect(h.svc.revoke(OPERATOR, OTHER, PW_ID, link.id, META)).rejects.toBeInstanceOf(NotFoundException);
+  });
+});
+
+describe('PasswordLinksService: staff list is filtered per kind (L5)', () => {
+  async function both(h: Harness) {
+    await h.svc.create(OPERATOR, CO_ID, PW_ID, shareInput(), META);
+    await h.svc.create(OPERATOR, CO_ID, PW_ID, requestInput(), META);
+  }
+  const kindsOf = async (h: Harness) =>
+    (await h.svc.list(OPERATOR, CO_ID, PW_ID)).items.map((i) => i.kind).sort();
+
+  it('shows both kinds to someone who can reveal and write', async () => {
+    const h = harness();
+    await both(h);
+    expect(await kindsOf(h)).toEqual(['REQUEST', 'SHARE']);
+  });
+
+  it('hides share links from someone without password.reveal', async () => {
+    const h = harness();
+    await both(h);
+    h.denied.add('password.reveal');
+    expect(await kindsOf(h)).toEqual(['REQUEST']);
+  });
+
+  it('hides request links from someone without password.write', async () => {
+    const h = harness();
+    await both(h);
+    h.denied.add('password.write');
+    expect(await kindsOf(h)).toEqual(['SHARE']);
+  });
+
+  it('shows nothing to someone with neither', async () => {
+    const h = harness();
+    await both(h);
+    h.denied.add('password.reveal');
+    h.denied.add('password.write');
+    await expect(h.svc.list(OPERATOR, CO_ID, PW_ID)).resolves.toEqual({ items: [] });
+  });
+});
+
+describe('PasswordLinksService: housekeeping', () => {
+  it('creating a link prunes this company\'s links expired for over 30 days and stale unreviewed submissions', async () => {
+    const h = harness();
+    const old = new Date(Date.now() - 31 * 24 * 3600_000);
+    h.links.push({ id: 'old-link', companyId: CO_ID, passwordId: PW_ID, kind: 'SHARE', expiresAt: old });
+    h.links.push({
+      id: 'recent-link',
+      companyId: CO_ID,
+      passwordId: PW_ID,
+      kind: 'SHARE',
+      expiresAt: new Date(Date.now() - 24 * 3600_000),
+    });
+    h.submissions.push({ id: 'old-sub', companyId: CO_ID, passwordId: PW_ID, status: 'PENDING', submittedAt: old });
+    h.submissions.push({ id: 'new-sub', companyId: CO_ID, passwordId: PW_ID, status: 'PENDING', submittedAt: new Date() });
+    await h.svc.create(OPERATOR, CO_ID, PW_ID, shareInput(), META);
+    await new Promise((r) => setImmediate(r));
+    expect(h.links.map((l) => l.id)).not.toContain('old-link');
+    expect(h.links.map((l) => l.id)).toContain('recent-link');
+    expect(h.submissions.map((s) => s.id)).toEqual(['new-sub']);
   });
 });

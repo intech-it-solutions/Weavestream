@@ -7,9 +7,14 @@ import { passwordNotesSchema, totpAlgoSchema, totpConfigSchema } from './passwor
  *
  * A SHARE link lets an anonymous holder view one password (plus chosen
  * extra fields) a limited number of times. A REQUEST link lets an anonymous
- * holder WRITE the fields staff asked for and nothing else: it never returns
- * any stored value. Both are possession-based: the token in the URL is the
- * only credential, and it is shown once, at creation.
+ * holder SUBMIT the fields staff asked for and nothing else: it never returns
+ * any stored value, and what is submitted waits in a review queue (it never
+ * writes the password). Both are possession-based: the token is the only
+ * credential, and it is shown once, at creation.
+ *
+ * The token travels in the URL FRAGMENT (`/s#<token>`, `/r#<token>`), which a
+ * browser never sends, and in the JSON body of the public API calls. It is
+ * never in a URL path or query string, so no access log can record it.
  */
 
 export const PASSWORD_SHARE_LINK_KINDS = ['SHARE', 'REQUEST'] as const;
@@ -107,7 +112,15 @@ export const createPasswordLinkResponseSchema = z.object({
 export type CreatePasswordLinkResponse = z.infer<typeof createPasswordLinkResponseSchema>;
 
 /**
- * `GET /public/password-links/:token`. Metadata only, never consumes a view.
+ * Body of `POST /public/password-links/lookup` and `/reveal`. The token is
+ * length-capped only: a malformed token must reach the service and get the
+ * same 404 as an unknown one, not a distinguishable 400.
+ */
+export const publicPasswordLinkTokenBodySchema = z.object({ token: z.string().max(256) }).strict();
+export type PublicPasswordLinkTokenBody = z.infer<typeof publicPasswordLinkTokenBodySchema>;
+
+/**
+ * `POST /public/password-links/lookup`. Metadata only, never consumes a view.
  * A request link carries no name and no existing data.
  */
 export const publicPasswordLinkMetaSchema = z.discriminatedUnion('kind', [
@@ -129,7 +142,7 @@ export const publicPasswordLinkMetaSchema = z.discriminatedUnion('kind', [
 export type PublicPasswordLinkMeta = z.infer<typeof publicPasswordLinkMetaSchema>;
 
 /**
- * `POST /public/password-links/:token/reveal`. The password is always
+ * `POST /public/password-links/reveal`. The password is always
  * present; each other key is present only when the creator chose it, and is
  * `null` when the record has no value for it. `totp` is the CURRENT CODE,
  * never the secret.
@@ -154,7 +167,7 @@ export const publicPasswordLinkRevealSchema = z.object({
 export type PublicPasswordLinkReveal = z.infer<typeof publicPasswordLinkRevealSchema>;
 
 /**
- * Body of `POST /public/password-links/:token/submit`. Same field rules as
+ * The fields a customer may send through a request link. Same field rules as
  * `updatePasswordSchema`. Unknown keys are rejected here; the API also
  * rejects keys that were not requested, and requires every requested key.
  * A value of `null`/empty is not accepted: the customer fills the blanks.
@@ -170,6 +183,71 @@ export const submitPasswordLinkSchema = z
   .strict();
 export type SubmitPasswordLinkInput = z.infer<typeof submitPasswordLinkSchema>;
 
-/** `POST /public/password-links/:token/submit` response. Never echoes input. */
+/** Body of `POST /public/password-links/submit`: the token plus the fields. */
+export const submitPasswordLinkBodySchema = z
+  .object({ token: z.string().max(256), ...submitPasswordLinkSchema.shape })
+  .strict();
+export type SubmitPasswordLinkBody = z.infer<typeof submitPasswordLinkBodySchema>;
+
+/** `POST /public/password-links/submit` response. Never echoes input. */
 export const submitPasswordLinkResponseSchema = z.object({ ok: z.literal(true) });
 export type SubmitPasswordLinkResponse = z.infer<typeof submitPasswordLinkResponseSchema>;
+
+// ---------------------------------------------------------------------
+// Review queue for customer submissions (staff side)
+// ---------------------------------------------------------------------
+
+export const PASSWORD_SUBMISSION_STATUSES = ['PENDING', 'ACCEPTED', 'REJECTED', 'SUPERSEDED'] as const;
+export const passwordSubmissionStatusSchema = z.enum(PASSWORD_SUBMISSION_STATUSES);
+export type PasswordSubmissionStatus = z.infer<typeof passwordSubmissionStatusSchema>;
+
+/** One queue row. Names which fields were sent, never a value. */
+export const passwordSubmissionSummarySchema = z.object({
+  id: z.guid(),
+  status: passwordSubmissionStatusSchema,
+  fields: z.array(passwordRequestFieldSchema),
+  submittedAt: z.string().datetime({ offset: true }),
+  submitterIp: z.string().nullable(),
+  decidedAt: z.string().datetime({ offset: true }).nullable(),
+  decidedBy: z.object({ id: z.guid(), name: z.string() }).nullable(),
+  /** The password was edited after this was submitted: accepting overwrites newer data. */
+  passwordChangedSinceSubmission: z.boolean(),
+});
+export type PasswordSubmissionSummary = z.infer<typeof passwordSubmissionSummarySchema>;
+
+/** `GET /companies/:companyId/passwords/:id/submissions` */
+export const passwordSubmissionListResponseSchema = z.object({
+  items: z.array(passwordSubmissionSummarySchema),
+});
+export type PasswordSubmissionListResponse = z.infer<typeof passwordSubmissionListResponseSchema>;
+
+/**
+ * `POST .../submissions/:submissionId/reveal`: the submitted values, so staff
+ * can check them before deciding. A key is present only if it was submitted.
+ */
+export const passwordSubmissionRevealSchema = z.object({
+  username: z.string().optional(),
+  password: z.string().optional(),
+  url: z.string().optional(),
+  notes: z.string().optional(),
+  totp: z
+    .object({
+      secret: z.string(),
+      algorithm: totpAlgoSchema,
+      digits: z.number().int(),
+      period: z.number().int(),
+    })
+    .optional(),
+});
+export type PasswordSubmissionReveal = z.infer<typeof passwordSubmissionRevealSchema>;
+
+/** `POST .../submissions/:submissionId/accept` */
+export const passwordSubmissionAcceptResponseSchema = z.object({
+  ok: z.literal(true),
+  /** True when the password was edited after the submission: staff overwrote newer data. */
+  passwordChangedSinceSubmission: z.boolean(),
+});
+export type PasswordSubmissionAcceptResponse = z.infer<typeof passwordSubmissionAcceptResponseSchema>;
+
+export const PASSWORD_SUBMISSION_ACCEPT_CHANGE_REASON =
+  'Accepted customer submission via request link';

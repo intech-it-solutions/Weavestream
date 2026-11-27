@@ -189,12 +189,15 @@ Creates a link that lets a customer **fill in** blank fields on a credential you
 
 - Needs **password.write**.
 - The customer does not sign in and sees nothing that is stored, not even the credential's name. They see your message and a form with only the requested fields.
-- The link works once. Submitting writes the values, records a new version in [Version History](#version-history) (so earlier values stay restorable), and emails the creator when SMTP is configured.
+- The link works once. Submitting does **not** change the credential: the details wait in a review queue and the creator is emailed when SMTP is configured.
+- On the credential's page a **Customer submitted new details** banner appears. **Review** shows which fields were sent; **Reveal values** (audited, needs reveal permission) shows them. **Accept** saves them through a normal edit in your name, so the change appears in [Version History](#version-history); **Reject** deletes them. If the credential was edited after the customer sent the details you are warned first.
 - Expires in 1 hour to 30 days (default 72 hours).
 
 ### Managing links
 
 The credential's detail page has a **Links** section listing each link's kind, status (active, expired, used, revoked or disabled), expiry, views and creator. **Revoke** ends a link at once. A link also stops working when its credential is archived, when the switch is turned off, or when its creator is deactivated.
+
+You only see the kinds of link you could create yourself: share links need reveal permission, request links need write permission.
 
 The link address is shown once, when it is created. It cannot be recovered afterwards, so create a new link if you lose it.
 

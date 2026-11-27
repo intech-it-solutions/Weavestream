@@ -481,6 +481,25 @@ describe('UserThrottlerGuard rejection audit (unit)', () => {
     expect(entry.after.route).not.toContain('?');
   });
 
+  it('never records a share/request link token that reached the path', async () => {
+    const ctx = makeGuard();
+    // Obviously fictional token-shaped text; do not "fix" it into a real one.
+    const fake = 'FAKE-TOKEN-do-not-use-0123456789abcdefghijklmnopq';
+    const req = { ...baseReq(), path: `/api/v1/public/password-links/${fake}/reveal`, url: undefined };
+    const { requestProps, handleRequest } = requestPropsFor({
+      guard: ctx.guard,
+      storage: ctx.storage,
+      req,
+      detail: {},
+    });
+    await expect(handleRequest(requestProps)).rejects.toThrow(ThrottlerException);
+    await flush();
+    const entry = ctx.auditLog.mock.calls[0]?.[0] as { after: { route: string } };
+    expect(entry.after.route).not.toContain(fake);
+    expect(JSON.stringify(ctx.auditLog.mock.calls)).not.toContain(fake);
+    expect(entry.after.route).toContain('/api/v1/public/password-links/');
+  });
+
   it('skips the audit when the window is already claimed, and never breaks the 429', async () => {
     const ctx = makeGuard({ redisSet: jest.fn().mockResolvedValue(null) });
     const { requestProps, handleRequest } = requestPropsFor({

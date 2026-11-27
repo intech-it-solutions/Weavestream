@@ -10,9 +10,11 @@ import {
   getCompanyPasswordFolders,
   getPasswordDetailResult,
   listPasswordLinks,
+  listPasswordSubmissions,
   listPasswordVersions,
 } from '../../../../../../lib/server-api/passwords';
 import { canWriteCompany, hasCapability } from '../../../../../../lib/roles';
+import { canRevealCompanyPasswords } from '@weavestream/shared';
 import {
   DetailTitle,
   PageBody,
@@ -96,15 +98,18 @@ export default async function PasswordDetailPage({
   const password = passwordResult.data;
   if (!password) notFound();
 
-  const [versions, links, linkedAsset] = await Promise.all([
+  const [versions, links, submissions, linkedAsset] = await Promise.all([
     listPasswordVersions(companyId, passwordId),
     listPasswordLinks(companyId, passwordId),
+    listPasswordSubmissions(companyId, passwordId),
     password.assetId
       ? getAsset(companyId, password.assetId)
       : Promise.resolve(null),
   ]);
 
   const manage = canWriteCompany(me, company.id);
+  // `password.reveal`: gates the share action and revealing a submission.
+  const reveal = canRevealCompanyPasswords(me, company.id);
   const manageInternalAccess = manage && hasCapability(me, 'MEMBERSHIP_MANAGE');
   const folder = password.folderId
     ? folders.find((f) => f.id === password.folderId)
@@ -128,6 +133,7 @@ export default async function PasswordDetailPage({
             password={password}
             folders={folders}
             canManage={manage}
+            canReveal={reveal}
             generatorDefaults={settings.passwordGeneratorDefaults}
             shareLinksEnabled={settings.passwordShareLinksEnabled}
           />
@@ -187,6 +193,8 @@ export default async function PasswordDetailPage({
           assetName={linkedAsset?.name ?? null}
           me={{ id: me.id, role: me.role }}
           links={links}
+          submissions={submissions}
+          canReveal={reveal}
         />
       </PageBody>
     </>

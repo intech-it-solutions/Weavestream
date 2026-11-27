@@ -1,4 +1,4 @@
-import { HttpException, UnauthorizedException } from '@nestjs/common';
+import { HttpException, NotFoundException, UnauthorizedException } from '@nestjs/common';
 import {
   CURRENT_PASSWORD_INVALID_CODE,
   isCurrentPasswordInvalidProblem,
@@ -83,5 +83,37 @@ describe('ProblemExceptionFilter — query strings', () => {
     );
     expect(body.instance).toBe('/api/v1/auth/sso/callback');
     expect(JSON.stringify(logger.warn.mock.calls)).not.toContain('secret-');
+  });
+});
+
+describe('ProblemExceptionFilter: share/request link tokens never reach a log or the body', () => {
+  // Obviously fictional token-shaped text; do not "fix" it into a real one.
+  const FAKE_TOKEN = 'FAKE-TOKEN-do-not-use-0123456789abcdefghijklmnopq';
+
+  it.each([404, 500])('redacts the path in the %i log line and in `instance`', (status) => {
+    let body: Record<string, unknown> | undefined;
+    const res = {
+      status: jest.fn(),
+      setHeader: jest.fn(),
+      json: (payload: Record<string, unknown>) => {
+        body = payload;
+      },
+    };
+    const req = {
+      originalUrl: `/api/v1/public/password-links/${FAKE_TOKEN}/reveal?token=${FAKE_TOKEN}`,
+      method: 'POST',
+      id: 'req-2',
+    };
+    const host = {
+      switchToHttp: () => ({ getResponse: () => res, getRequest: () => req }),
+    } as never;
+    const logger = { error: jest.fn(), warn: jest.fn() };
+    const exception = status === 404 ? new NotFoundException() : new Error('boom');
+
+    new ProblemExceptionFilter(logger as never).catch(exception, host);
+
+    expect(JSON.stringify(body)).not.toContain(FAKE_TOKEN);
+    expect(JSON.stringify([logger.error.mock.calls, logger.warn.mock.calls])).not.toContain(FAKE_TOKEN);
+    expect(body?.instance).toContain('/api/v1/public/password-links/');
   });
 });

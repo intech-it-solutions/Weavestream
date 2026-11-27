@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { Logger } from 'nestjs-pino';
+import { redactPublicLinkPath } from './redact-public-link-path.js';
 import { pathOnly } from './redact-url.js';
 
 /**
@@ -83,8 +84,9 @@ export class ProblemExceptionFilter implements ExceptionFilter {
 
     // Never the query string, in the log or the body: an OAuth or single
     // sign-on callback carries the authorization code and state there, and
-    // a guard (throttle, CSRF) can reject it before its handler runs.
-    const path = pathOnly(req.originalUrl);
+    // a guard (throttle, CSRF) can reject it before its handler runs. Nor a
+    // share/request link token, should one reach a path.
+    const path = pathOnly(redactPublicLinkPath(req.originalUrl));
 
     // For client-sensitive statuses, avoid leaking server internals.
     if (status === 500) {

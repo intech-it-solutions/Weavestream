@@ -137,11 +137,19 @@ export const AUDIT_ACTIONS = {
     // Share and request links. `created` and `revoked` are written for a
     // signed-in staff actor; `viewed` and `submitted` are written for the
     // anonymous link holder (`actorId` null, `after.ip` set). Never carry a
-    // token or any secret value: ids, field names and counts only.
+    // token or any secret value: ids, field names and counts only. `submitted`
+    // means a customer's details entered the review queue; nothing is written
+    // to the password until staff accept them.
     shareLinkCreated: 'password.share_link.created',
     shareLinkViewed: 'password.share_link.viewed',
     shareLinkSubmitted: 'password.share_link.submitted',
     shareLinkRevoked: 'password.share_link.revoked',
+    // Review queue for what a customer sent through a request link. Written
+    // for the signed-in staff member; `after` carries ids, field names and
+    // counts, never a value.
+    submissionRevealed: 'password.submission.revealed',
+    submissionAccepted: 'password.submission.accepted',
+    submissionRejected: 'password.submission.rejected',
   },
   // Bulk PDF vault export. Triggered by SUPER_ADMIN only. The
   // `triggered` row is written by the API the moment the job is

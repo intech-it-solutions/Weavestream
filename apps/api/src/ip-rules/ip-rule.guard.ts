@@ -13,6 +13,7 @@ import {
   type CachedRule,
 } from './ip-rule-cache.service.js';
 import { normalizeIp, userAgentOf } from '../common/request-meta.js';
+import { redactPublicLinkPath } from '../common/redact-public-link-path.js';
 
 /**
  * IP allow/deny guard.
@@ -89,7 +90,7 @@ export class IpRuleGuard implements CanActivate {
               ip: clientIp,
               cidr: hit.cidr,
               priority: hit.priority,
-              path: req.originalUrl,
+              path: redactPublicLinkPath(req.originalUrl),
               userAgent: userAgentOf(req),
             },
             'api',

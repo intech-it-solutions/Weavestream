@@ -251,6 +251,7 @@ model User {
   updatedPasswords        Password[]        @relation("PasswordUpdater")
   createdPasswordShareLinks PasswordShareLink[] @relation("PasswordShareLinkCreator")
   revokedPasswordShareLinks PasswordShareLink[] @relation("PasswordShareLinkRevoker")
+  decidedPasswordSubmissions PasswordLinkSubmission[] @relation("PasswordLinkSubmissionDecider")
   createdRelations        Relation[]        @relation("RelationCreator")
   uploads                 Upload[]          @relation("UploadUploader")
 
@@ -316,6 +317,7 @@ model Company {
   starredBy                          StarredCompany[]
   passwords                          Password[]
   passwordShareLinks                 PasswordShareLink[]
+  passwordLinkSubmissions            PasswordLinkSubmission[]
   passwordFolders                    PasswordFolder[]
   // Phase 11: per-tenant org-to-company mappings owned by a global
   // integration (Action1 organisation → Weavestream company).
@@ -1497,6 +1499,7 @@ model Password {
   versions  PasswordVersion[]
   starredBy StarredPassword[]
   shareLinks PasswordShareLink[]
+  linkSubmissions PasswordLinkSubmission[]
 
   creator User @relation("PasswordCreator", fields: [createdBy], references: [id], onDelete: Restrict)
   updater User @relation("PasswordUpdater", fields: [updatedBy], references: [id], onDelete: Restrict)
@@ -1555,6 +1558,8 @@ enum PasswordShareLinkKind {
 // the fields staff asked for (it never returns a stored value). Only the
 // SHA-256 hash of the token is stored; the token is shown once, at creation.
 // `fields` is checked by a CHECK constraint (migration 0100) and by Zod.
+// A REQUEST link never writes the Password row: a submission lands in
+// PasswordLinkSubmission and waits for staff review.
 model PasswordShareLink {
   id          String                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   companyId   String                @map("company_id") @db.Uuid
@@ -1576,10 +1581,52 @@ model PasswordShareLink {
   password Password @relation(fields: [passwordId], references: [id], onDelete: Cascade)
   creator  User     @relation("PasswordShareLinkCreator", fields: [createdById], references: [id], onDelete: Restrict)
   revoker  User?    @relation("PasswordShareLinkRevoker", fields: [revokedById], references: [id], onDelete: SetNull)
+  submissions PasswordLinkSubmission[]
 
   @@index([companyId, passwordId], map: "password_share_links_company_password_idx")
   @@index([expiresAt], map: "password_share_links_expires_idx")
   @@map("password_share_links")
+}
+
+enum PasswordLinkSubmissionStatus {
+  PENDING
+  ACCEPTED
+  REJECTED
+  SUPERSEDED
+}
+
+// What a customer sent through a REQUEST link, held for staff review. It never
+// touches the Password row. Every submitted value is encrypted with the vault
+// key under an AAD bound to (company, submission, field); the ciphertexts are
+// set to NULL when staff accept, reject or supersede it, so only a PENDING row
+// holds secrets. The TOTP parameters are plain (not secret), like on Password.
+model PasswordLinkSubmission {
+  id                    String                       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId             String                       @map("company_id") @db.Uuid
+  passwordId            String                       @map("password_id") @db.Uuid
+  linkId                String?                      @unique @map("link_id") @db.Uuid
+  fields                String[]                     @default([])
+  passwordCiphertext    String?                      @map("password_ciphertext")
+  usernameCiphertext    String?                      @map("username_ciphertext")
+  urlCiphertext         String?                      @map("url_ciphertext")
+  notesCiphertext       String?                      @map("notes_ciphertext")
+  totpSecretCiphertext  String?                      @map("totp_secret_ciphertext")
+  totpAlgorithm         TotpAlgo?                    @map("totp_algorithm")
+  totpDigits            Int?                         @map("totp_digits")
+  totpPeriod            Int?                         @map("totp_period")
+  submittedAt           DateTime                     @default(now()) @map("submitted_at")
+  submitterIp           String?                      @map("submitter_ip")
+  status                PasswordLinkSubmissionStatus @default(PENDING)
+  decidedById           String?                      @map("decided_by_id") @db.Uuid
+  decidedAt             DateTime?                    @map("decided_at")
+
+  company  Company            @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  password Password           @relation(fields: [passwordId], references: [id], onDelete: Cascade)
+  link     PasswordShareLink? @relation(fields: [linkId], references: [id], onDelete: SetNull)
+  decider  User?              @relation("PasswordLinkSubmissionDecider", fields: [decidedById], references: [id], onDelete: SetNull)
+
+  @@index([companyId, passwordId, status], map: "password_link_submissions_company_password_status_idx")
+  @@map("password_link_submissions")
 }
 
 // Phase 10: per-company folder tree for Passwords. Separate from the

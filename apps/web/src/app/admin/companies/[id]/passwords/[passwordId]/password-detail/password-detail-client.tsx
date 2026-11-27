@@ -8,6 +8,7 @@ import type {
   PasswordAccessMode,
   PasswordDetail,
   PasswordLinkSummary,
+  PasswordSubmissionSummary,
   PasswordVersionSummary,
 } from '@weavestream/shared';
 import { copyToClipboard } from '@weavestream/shared/browser';
@@ -25,6 +26,7 @@ import { AttachmentsPanel } from '../../../../../../../components/upload/attachm
 import { formatCredentialUrl } from './credential-url';
 import { InternalAccessDialog, InternalAccessPanel } from './internal-access-panel';
 import { PasswordLinksPanel } from './password-links-panel';
+import { PasswordSubmissionsBanner } from './password-submissions-panel';
 import { VersionHistoryPanel } from './version-history-panel';
 
 interface Props {
@@ -40,6 +42,10 @@ interface Props {
   me: { id: string; role: string };
   /** Share and request links for this password. Omitted or empty hides the Links panel. */
   links?: PasswordLinkSummary[];
+  /** Customer submissions for this password; a PENDING one shows the review banner. */
+  submissions?: PasswordSubmissionSummary[];
+  /** `password.reveal`: share links and revealing submitted values. */
+  canReveal?: boolean;
 }
 
 /**
@@ -61,6 +67,8 @@ export function PasswordDetailClient({
   assetName,
   me,
   links = [],
+  submissions = [],
+  canReveal = false,
 }: Props) {
   const router = useRouter();
   const toast = useToast();
@@ -97,6 +105,14 @@ export function PasswordDetailClient({
         }}
       >
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <PasswordSubmissionsBanner
+            companyId={companyId}
+            passwordId={password.id}
+            submissions={submissions}
+            canManage={canManage}
+            canReveal={canReveal}
+          />
+
           <Panel title="Credentials">
             {/*
               `minmax(0, 1fr)`, not `1fr`: a bare `1fr` track cannot shrink
@@ -272,6 +288,7 @@ export function PasswordDetailClient({
               passwordId={password.id}
               links={links}
               canManage={canManage}
+              canReveal={canReveal}
             />
           )}
 

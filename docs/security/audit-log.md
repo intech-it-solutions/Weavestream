@@ -63,10 +63,13 @@ Share and request link rows follow the same rule: they carry ids, field names an
 |---|---|---|
 | `password.share_link.created` | The signed-in creator | `linkId`, `kind`, `fields`, `expiresAt`, `maxViews`, and the `reason` when the credential requires one |
 | `password.share_link.viewed` | None (`actorId` is null: the viewer is anonymous) | `linkId`, `ip`, `viewNumber` |
-| `password.share_link.submitted` | None (anonymous) | `linkId`, `changedFields`, `ip`. A normal `password.updated` row is written too, with `viaLinkId` set |
+| `password.share_link.submitted` | None (anonymous) | `linkId`, `submissionId`, `fields` (names only), `ip`. The credential is not changed |
 | `password.share_link.revoked` | The signed-in user who revoked it | `linkId`, `kind` |
+| `password.submission.revealed` | The signed-in staff member | `submissionId`, `fields` (names only) |
+| `password.submission.accepted` | The signed-in staff member | `submissionId`, `fields`, `supersededSubmissionIds`, `passwordChangedSinceSubmission`. A normal `password.updated` row by the same user is written too |
+| `password.submission.rejected` | The signed-in staff member | `submissionId`, `fields` |
 
-The versions a customer submission creates are attributed to the link's creator, because a version needs a user. The `password.updated` and `password.share_link.submitted` rows have no actor and name the link instead. See [Password Share Links](/security/password-share-links/).
+An accepted submission creates a version attributed to the staff member who accepted it, with the reason "Accepted customer submission via request link". The `password.share_link.submitted` row has no actor. See [Password Share Links](/security/password-share-links/).
 
 For integration sync operations, tenant-scoped audit rows carry the affected `assetId` and `companyId` so operators can trace which synced records touched their data, even though they cannot manage the integration itself.
 

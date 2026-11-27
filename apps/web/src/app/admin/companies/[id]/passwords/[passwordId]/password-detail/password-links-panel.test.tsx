@@ -54,10 +54,10 @@ const REVOKED = link({
   createdBy: { id: '22222222-2222-4222-8222-222222222222', name: 'Revoked Creator' },
 });
 
-function renderPanel(links: PasswordLinkSummary[], canManage = true) {
+function renderPanel(links: PasswordLinkSummary[], canManage = true, canReveal = true) {
   render(
     <ToastProvider>
-      <PasswordLinksPanel companyId="co-1" passwordId="pw-1" links={links} canManage={canManage} />
+      <PasswordLinksPanel companyId="co-1" passwordId="pw-1" links={links} canManage={canManage} canReveal={canReveal} />
     </ToastProvider>,
   );
 }
@@ -86,6 +86,11 @@ describe('PasswordLinksPanel', () => {
   it('withholds Revoke on a request link from someone without write access', () => {
     renderPanel([REQ], false);
     expect(screen.queryByRole('button', { name: 'Revoke request link' })).not.toBeInTheDocument();
+  });
+
+  it('withholds Revoke on a share link from someone without password.reveal', () => {
+    renderPanel([link({})], true, false);
+    expect(screen.queryByRole('button', { name: 'Revoke share link' })).not.toBeInTheDocument();
   });
 
   it('confirms, then revokes through DELETE and refreshes', async () => {

@@ -87,7 +87,8 @@ Use a request link when the customer holds the details and you want them to fill
 3. Tick the fields the customer must supply (the password is ticked by default), pick an expiry and add a message.
 4. Choose **Create link**, then **Copy**, and send it.
 5. The customer opens the link, fills in the form and submits. They see none of your data.
-6. You get an email if SMTP is configured. Open the credential to review the new values. The old values are in [Version History](#version-history) if you need them back.
+6. You get an email if SMTP is configured. Nothing has changed on the credential yet. Open it and use the **Customer submitted new details** banner: choose **Review**, then **Reveal values** to check them.
+7. Choose **Accept** to save them (they appear in [Version History](#version-history) under your name) or **Reject** to delete them.
 
 A request link works once. If it expires or is used, create another.
 

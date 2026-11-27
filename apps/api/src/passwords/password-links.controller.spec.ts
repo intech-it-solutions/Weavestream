@@ -1,9 +1,17 @@
-import { HEADERS_METADATA, PATH_METADATA, VERSION_METADATA } from '@nestjs/common/constants.js';
+import { RequestMethod } from '@nestjs/common';
+import {
+  HEADERS_METADATA,
+  METHOD_METADATA,
+  PATH_METADATA,
+  VERSION_METADATA,
+} from '@nestjs/common/constants.js';
 import { IS_PUBLIC_KEY, SKIP_CSRF_KEY } from '../common/public.decorator.js';
 import { INTERACTIVE_ONLY_KEY } from '../auth/interactive-only.decorator.js';
 import { REQUIRE_PERMISSION_KEY } from '../rbac/require-permission.decorator.js';
+import { VAULT_REVEAL_KEY } from '../auth/vault-reveal.decorator.js';
 import {
   PasswordLinksController,
+  PasswordSubmissionsController,
   PublicPasswordLinksController,
 } from './password-links.controller.js';
 
@@ -50,11 +58,14 @@ describe('PublicPasswordLinksController (anonymous)', () => {
   });
 
   it.each([
-    ['meta', 30],
+    ['lookup', 30],
     ['reveal', 10],
     ['submit', 10],
-  ] as const)('%s is public, throttled to %i per minute and uncacheable', (method, limit) => {
+  ] as const)('%s is a public POST, throttled to %i per minute and uncacheable', (method, limit) => {
     expect(meta(IS_PUBLIC_KEY, proto[method])).toBe(true);
+    // The token is in the JSON body, so every route is a POST on a fixed path.
+    expect(meta(METHOD_METADATA, proto[method])).toBe(RequestMethod.POST);
+    expect(meta(PATH_METADATA, proto[method])).toBe(method);
     // No cookie authority exists on these routes; see the controller comment.
     expect(meta(SKIP_CSRF_KEY, proto[method])).toBe(true);
     expect(meta('THROTTLER:LIMITglobal', proto[method])).toBe(limit);
@@ -67,7 +78,16 @@ describe('PublicPasswordLinksController (anonymous)', () => {
     expect(meta(INTERACTIVE_ONLY_KEY, proto[method])).toBeUndefined();
   });
 
-  it('passes the token, body and request meta to the service', async () => {
+  it('has no route that takes the token in the path or query string (H1)', () => {
+    const names = Object.getOwnPropertyNames(proto).filter((n) => n !== 'constructor');
+    expect(names.sort()).toEqual(['lookup', 'reveal', 'submit']);
+    for (const n of names) {
+      const path = meta(PATH_METADATA, (proto as unknown as Record<string, object>)[n]!) as string;
+      expect(path).not.toContain(':');
+    }
+  });
+
+  it('passes the body token, fields and request meta to the service', async () => {
     const links = {
       publicMeta: jest.fn().mockResolvedValue({ kind: 'request' }),
       publicReveal: jest.fn().mockResolvedValue({ password: 'p' }),
@@ -75,11 +95,51 @@ describe('PublicPasswordLinksController (anonymous)', () => {
     };
     const c = new PublicPasswordLinksController(links as never);
     const req = { headers: { 'user-agent': 'jest' }, ip: '203.0.113.9', socket: {} } as never;
-    await c.meta('tok');
-    await c.reveal('tok', req);
-    await c.submit('tok', { password: 'x' }, req);
+    await c.lookup({ token: 'tok' });
+    await c.reveal({ token: 'tok' }, req);
+    await c.submit({ token: 'tok', password: 'x' }, req);
     expect(links.publicMeta).toHaveBeenCalledWith('tok');
     expect(links.publicReveal).toHaveBeenCalledWith('tok', { ip: '203.0.113.9', userAgent: 'jest' });
-    expect(links.publicSubmit).toHaveBeenCalledWith('tok', { password: 'x' }, { ip: '203.0.113.9', userAgent: 'jest' });
+    expect(links.publicSubmit).toHaveBeenCalledWith(
+      { token: 'tok', password: 'x' },
+      { ip: '203.0.113.9', userAgent: 'jest' },
+    );
+  });
+});
+
+describe('PasswordSubmissionsController (staff review queue)', () => {
+  const proto = PasswordSubmissionsController.prototype;
+
+  it('is versioned and nested under the company-scoped password', () => {
+    expect(meta(PATH_METADATA, PasswordSubmissionsController)).toBe(
+      'companies/:companyId/passwords/:id/submissions',
+    );
+    expect(meta(VERSION_METADATA, PasswordSubmissionsController)).toBe('1');
+  });
+
+  it.each([
+    ['list', 'password.read'],
+    ['reveal', 'password.reveal'],
+    ['accept', 'password.write'],
+    ['reject', 'password.write'],
+  ] as const)('%s is authenticated, interactive-only, not public and needs %s', (method, action) => {
+    expect(meta(IS_PUBLIC_KEY, proto[method])).toBeUndefined();
+    expect(meta(INTERACTIVE_ONLY_KEY, proto[method])).toBe(true);
+    expect(meta(REQUIRE_PERMISSION_KEY, proto[method])).toEqual({
+      action,
+      companyIdFrom: 'params.companyId',
+    });
+  });
+
+  it('reveal is a vault reveal: throttled, uncacheable and denied to API keys', () => {
+    expect(meta(VAULT_REVEAL_KEY, proto.reveal)).toBe(true);
+    expect(meta('THROTTLER:LIMITglobal', proto.reveal)).toBe(30);
+    expect(meta('THROTTLER:TTLglobal', proto.reveal)).toBe(60_000);
+    const headers = meta(HEADERS_METADATA, proto.reveal) as Array<{ name: string; value: string }>;
+    expect(headers.find((h) => h.name === 'Cache-Control')?.value).toBe('no-store');
+  });
+
+  it.each(['accept', 'reject'] as const)('%s is throttled', (method) => {
+    expect(meta('THROTTLER:LIMITglobal', proto[method])).toBe(30);
   });
 });

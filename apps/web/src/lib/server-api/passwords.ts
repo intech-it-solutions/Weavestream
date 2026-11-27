@@ -4,6 +4,8 @@ import type {
   PasswordFolderSchema,
   PasswordLinkListResponse,
   PasswordLinkSummary,
+  PasswordSubmissionListResponse,
+  PasswordSubmissionSummary,
   PasswordSummary,
   PasswordVersionSummary,
 } from '@weavestream/shared';
@@ -99,6 +101,21 @@ export async function listPasswordLinks(
 ): Promise<PasswordLinkSummary[]> {
   const res = await serverApiFetch<PasswordLinkListResponse>(
     `/companies/${companyId}/passwords/${id}/share-links`,
+  );
+  return res.ok ? (res.data?.items ?? []) : [];
+}
+
+/**
+ * Customer submissions waiting for (or already past) review, newest first.
+ * Names fields and never carries a value. A failed read degrades to an empty
+ * list: the banner is a convenience and the password page must not 404 over it.
+ */
+export async function listPasswordSubmissions(
+  companyId: string,
+  id: string,
+): Promise<PasswordSubmissionSummary[]> {
+  const res = await serverApiFetch<PasswordSubmissionListResponse>(
+    `/companies/${companyId}/passwords/${id}/submissions`,
   );
   return res.ok ? (res.data?.items ?? []) : [];
 }

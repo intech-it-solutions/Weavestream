@@ -24,6 +24,23 @@ export function passwordVaultAad(
   return `password:${companyId}:${passwordId}:${field}`;
 }
 
+/** Fields a customer submission can hold (one ciphertext column each). */
+export type PasswordSubmissionField = 'password' | 'username' | 'url' | 'notes' | 'totp';
+
+/**
+ * AAD for a value a customer submitted through a request link. Bound to the
+ * company, the submission row and the field, so a ciphertext copied to another
+ * submission, tenant or field fails authentication instead of decrypting. A
+ * different prefix from `passwordVaultAad` keeps the two spaces apart.
+ */
+export function passwordSubmissionAad(
+  companyId: string,
+  submissionId: string,
+  field: PasswordSubmissionField,
+): string {
+  return `password-submission:${companyId}:${submissionId}:${field}`;
+}
+
 /**
  * AAD for the transient PDF-export password that rides through Redis
  * inside the export job payload — bound to the export it was set for.

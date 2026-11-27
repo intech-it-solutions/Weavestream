@@ -348,6 +348,7 @@ function renderHeader(
   archivedAt: string | null = null,
   canManage = true,
   shareLinksEnabled = false,
+  canReveal = true,
 ) {
   return render(
     <PasswordHeaderActions
@@ -355,6 +356,7 @@ function renderHeader(
       password={{ ...basePassword, archivedAt }}
       folders={[]}
       canManage={canManage}
+      canReveal={canReveal}
       generatorDefaults={{} as PasswordGeneratorDefaults}
       shareLinksEnabled={shareLinksEnabled}
     />,
@@ -441,6 +443,13 @@ describe('PasswordHeaderActions share and request links', () => {
     openMenu();
     expect(screen.getByRole('menuitem', { name: /Share via link/ })).toBeInTheDocument();
     expect(screen.queryByRole('menuitem', { name: /Request details/ })).not.toBeInTheDocument();
+  });
+
+  it('withholds the share row from someone without password.reveal, but not request (write)', () => {
+    renderHeader(null, true, true, false);
+    openMenu();
+    expect(screen.queryByRole('menuitem', { name: /Share via link/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: /Request details from customer/ })).toBeInTheDocument();
   });
 
   it('offers neither on an archived credential', () => {

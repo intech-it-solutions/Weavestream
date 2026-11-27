@@ -15,17 +15,21 @@ import { Throttle } from '@nestjs/throttler';
 import type { Request } from 'express';
 import {
   createPasswordLinkSchema,
-  submitPasswordLinkSchema,
+  publicPasswordLinkTokenBodySchema,
+  submitPasswordLinkBodySchema,
   type CreatePasswordLinkInput,
-  type SubmitPasswordLinkInput,
+  type PublicPasswordLinkTokenBody,
+  type SubmitPasswordLinkBody,
 } from '@weavestream/shared';
 import { CurrentUser, type AuthedUser } from '../common/current-user.decorator.js';
 import { Public, SkipCsrf } from '../common/public.decorator.js';
 import { ZodBody } from '../common/zod-validation.pipe.js';
 import { requestMetaOf as meta } from '../common/request-meta.js';
 import { InteractiveOnly } from '../auth/interactive-only.decorator.js';
+import { VaultReveal } from '../auth/vault-reveal.decorator.js';
 import { RequirePermission } from '../rbac/require-permission.decorator.js';
 import { PasswordLinksService } from './password-links.service.js';
+import { PasswordSubmissionsService } from './password-submissions.service.js';
 
 /**
  * Staff side of password share and request links:
@@ -82,10 +86,13 @@ export class PasswordLinksController {
 }
 
 /**
- * Anonymous side: `/v1/public/password-links/:token`. The token in the URL
- * is the only credential. Every dead link answers with the same 404
- * `LinkUnavailable`. Responses are never cached or indexed, and never send
- * a referrer. Rate-limited per IP.
+ * Anonymous side: `/v1/public/password-links/{lookup,reveal,submit}`. The
+ * token is the only credential and travels in the JSON BODY: never in a path
+ * or query string, so no access log, proxy log or error report can record
+ * it. The web pages read it from the URL fragment (`/s#<token>`), which a
+ * browser never sends. Every dead link answers with the same 404
+ * `LinkUnavailable`. Responses are never cached or indexed, and never send a
+ * referrer. Rate-limited per IP.
  *
  * `@SkipCsrf()`: there is no cookie authority to protect. The caller has no
  * session, the token is a bearer secret the attacker would already need to
@@ -102,9 +109,10 @@ export class PublicPasswordLinksController {
   @Header('Cache-Control', 'no-store')
   @Header('X-Robots-Tag', 'noindex, nofollow')
   @Header('Referrer-Policy', 'no-referrer')
-  @Get(':token')
-  async meta(@Param('token') token: string) {
-    return this.links.publicMeta(token);
+  @Post('lookup')
+  @HttpCode(HttpStatus.OK)
+  async lookup(@Body(new ZodBody(publicPasswordLinkTokenBodySchema)) body: PublicPasswordLinkTokenBody) {
+    return this.links.publicMeta(body.token);
   }
 
   @Public()
@@ -113,25 +121,99 @@ export class PublicPasswordLinksController {
   @Header('Cache-Control', 'no-store')
   @Header('X-Robots-Tag', 'noindex, nofollow')
   @Header('Referrer-Policy', 'no-referrer')
-  @Post(':token/reveal')
+  @Post('reveal')
   @HttpCode(HttpStatus.OK)
-  async reveal(@Param('token') token: string, @Req() req: Request) {
-    return this.links.publicReveal(token, meta(req));
-  }
-
-  @Public()
-  @SkipCsrf()
-  @Throttle({ global: { limit: 10, ttl: 60_000 } })
-  @Header('Cache-Control', 'no-store')
-  @Header('X-Robots-Tag', 'noindex, nofollow')
-  @Header('Referrer-Policy', 'no-referrer')
-  @Post(':token/submit')
-  @HttpCode(HttpStatus.OK)
-  async submit(
-    @Param('token') token: string,
-    @Body(new ZodBody(submitPasswordLinkSchema)) dto: SubmitPasswordLinkInput,
+  async reveal(
+    @Body(new ZodBody(publicPasswordLinkTokenBodySchema)) body: PublicPasswordLinkTokenBody,
     @Req() req: Request,
   ) {
-    return this.links.publicSubmit(token, dto, meta(req));
+    return this.links.publicReveal(body.token, meta(req));
+  }
+
+  @Public()
+  @SkipCsrf()
+  @Throttle({ global: { limit: 10, ttl: 60_000 } })
+  @Header('Cache-Control', 'no-store')
+  @Header('X-Robots-Tag', 'noindex, nofollow')
+  @Header('Referrer-Policy', 'no-referrer')
+  @Post('submit')
+  @HttpCode(HttpStatus.OK)
+  async submit(
+    @Body(new ZodBody(submitPasswordLinkBodySchema)) body: SubmitPasswordLinkBody,
+    @Req() req: Request,
+  ) {
+    return this.links.publicSubmit(body, meta(req));
+  }
+}
+
+/**
+ * Staff review queue for what customers sent through request links:
+ * `/v1/companies/:companyId/passwords/:id/submissions`. Authenticated,
+ * company-scoped and interactive only. The route permission is the minimum;
+ * the service also applies the password's allow-list on every call.
+ */
+@Controller({ path: 'companies/:companyId/passwords/:id/submissions', version: '1' })
+export class PasswordSubmissionsController {
+  constructor(private readonly submissions: PasswordSubmissionsService) {}
+
+  @Get()
+  @InteractiveOnly()
+  @RequirePermission('password.read', { companyIdFrom: 'params.companyId' })
+  async list(
+    @CurrentUser() actor: AuthedUser,
+    @Param('companyId', new ParseUUIDPipe()) companyId: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
+  ) {
+    return this.submissions.list(actor, companyId, id);
+  }
+
+  /** Decrypts what the customer sent, for staff to check. Audited. */
+  @Post(':submissionId/reveal')
+  @InteractiveOnly()
+  // Decrypts a stored credential: denied to API keys unless the key was
+  // minted with `allowPasswordReveal`. See VaultReveal.
+  @VaultReveal()
+  @HttpCode(HttpStatus.OK)
+  @Header('Cache-Control', 'no-store')
+  @Throttle({ global: { limit: 30, ttl: 60_000 } })
+  @RequirePermission('password.reveal', { companyIdFrom: 'params.companyId' })
+  async reveal(
+    @CurrentUser() actor: AuthedUser,
+    @Param('companyId', new ParseUUIDPipe()) companyId: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Param('submissionId', new ParseUUIDPipe()) submissionId: string,
+    @Req() req: Request,
+  ) {
+    return this.submissions.reveal(actor, companyId, id, submissionId, meta(req));
+  }
+
+  @Post(':submissionId/accept')
+  @InteractiveOnly()
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ global: { limit: 30, ttl: 60_000 } })
+  @RequirePermission('password.write', { companyIdFrom: 'params.companyId' })
+  async accept(
+    @CurrentUser() actor: AuthedUser,
+    @Param('companyId', new ParseUUIDPipe()) companyId: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Param('submissionId', new ParseUUIDPipe()) submissionId: string,
+    @Req() req: Request,
+  ) {
+    return this.submissions.accept(actor, companyId, id, submissionId, meta(req));
+  }
+
+  @Post(':submissionId/reject')
+  @InteractiveOnly()
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ global: { limit: 30, ttl: 60_000 } })
+  @RequirePermission('password.write', { companyIdFrom: 'params.companyId' })
+  async reject(
+    @CurrentUser() actor: AuthedUser,
+    @Param('companyId', new ParseUUIDPipe()) companyId: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Param('submissionId', new ParseUUIDPipe()) submissionId: string,
+    @Req() req: Request,
+  ) {
+    return this.submissions.reject(actor, companyId, id, submissionId, meta(req));
   }
 }

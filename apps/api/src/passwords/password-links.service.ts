@@ -5,7 +5,7 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
-import type { PasswordShareLink, PasswordShareLinkKind as DbKind } from '@prisma/client';
+import type { PasswordShareLink, PasswordShareLinkKind as DbKind, Prisma } from '@prisma/client';
 import {
   PASSWORD_REQUEST_DEFAULT_EXPIRY_HOURS,
   PASSWORD_SHARE_DEFAULT_EXPIRY_HOURS,
@@ -19,7 +19,7 @@ import {
   type PasswordShareField,
   type PublicPasswordLinkMeta,
   type PublicPasswordLinkReveal,
-  type SubmitPasswordLinkInput,
+  type SubmitPasswordLinkBody,
   type SubmitPasswordLinkResponse,
 } from '@weavestream/shared';
 import { createHash, randomBytes } from 'node:crypto';
@@ -33,10 +33,18 @@ import { EmailNotConfiguredError } from '../email/email-settings.service.js';
 import type { AuthedUser } from '../common/current-user.decorator.js';
 import { PermissionService } from '../rbac/permission.service.js';
 import { PasswordsService, type AuditMeta } from './passwords.service.js';
+import { PasswordSubmissionsService } from './password-submissions.service.js';
+import { canReadPassword, resolvePasswordAccessScope } from './password-access-policy.js';
 import { linkUnavailable } from './password-link-errors.js';
 
 const TOKEN_BYTES = 32;
 const HOUR_MS = 60 * 60 * 1000;
+const DAY_MS = 24 * HOUR_MS;
+/** Dead links are kept this long (for the staff list), then pruned. */
+const STALE_LINK_RETENTION_DAYS = 30;
+
+/** Either the pooled client or an interactive transaction. */
+type Db = Pick<Prisma.TransactionClient, 'passwordShareLink'>;
 
 type LinkWithCreator = PasswordShareLink & { creator: { id: string; name: string } };
 
@@ -64,6 +72,7 @@ export class PasswordLinksService {
     private readonly passwords: PasswordsService,
     private readonly permissions: PermissionService,
     private readonly email: EmailService,
+    private readonly submissions: PasswordSubmissionsService,
   ) {}
 
   /** SHA-256 hex of a token: the only form that is ever stored or looked up. */
@@ -156,12 +165,35 @@ export class PasswordLinksService {
       },
     });
 
+    // The token rides in the URL FRAGMENT: a browser never sends it to any
+    // server, so no access log, proxy or error report can record it.
     const base = this.env.values.APP_URL.replace(/\/$/, '');
     const prefix = kind === 'SHARE' ? 's' : 'r';
+    void this.pruneStale(companyId);
     return {
       link: this.toSummary(row, { switchOn: true, passwordArchived: false }),
-      url: `${base}/${prefix}/${token}`,
+      url: `${base}/${prefix}#${token}`,
     };
+  }
+
+  /**
+   * Housekeeping with no scheduler to hang it on: when someone makes a link,
+   * drop this company's links that expired more than 30 days ago and any
+   * submission nobody reviewed in that time (its values go with it). Best
+   * effort: a failure is logged without content and never reaches the caller.
+   */
+  private async pruneStale(companyId: string): Promise<void> {
+    try {
+      const cutoff = new Date(Date.now() - STALE_LINK_RETENTION_DAYS * DAY_MS);
+      await this.prisma.passwordShareLink.deleteMany({
+        where: { companyId, expiresAt: { lt: cutoff } },
+      });
+      await this.prisma.passwordLinkSubmission.deleteMany({
+        where: { companyId, status: 'PENDING', submittedAt: { lt: cutoff } },
+      });
+    } catch (err) {
+      this.logger.warn(`Could not prune stale password links: ${(err as Error).name}`);
+    }
   }
 
   async list(
@@ -170,9 +202,19 @@ export class PasswordLinksService {
     passwordId: string,
   ): Promise<PasswordLinkListResponse> {
     const target = await this.passwords.loadForShareLink(actor, companyId, passwordId);
+    // A kind is listed only to someone who could make or revoke it: a share
+    // link needs `password.reveal`, a request link needs `password.write`.
+    const [mayReveal, mayWrite] = await Promise.all([
+      this.permissions.can(actor, 'password.reveal', { companyId }),
+      this.permissions.can(actor, 'password.write', { companyId }),
+    ]);
+    const kinds: DbKind[] = [];
+    if (mayReveal.allowed) kinds.push('SHARE');
+    if (mayWrite.allowed) kinds.push('REQUEST');
+    if (kinds.length === 0) return { items: [] };
     const switchOn = await this.settings.passwordShareLinksEnabled();
     const rows = await this.prisma.passwordShareLink.findMany({
-      where: { companyId, passwordId },
+      where: { companyId, passwordId, kind: { in: kinds } },
       include: { creator: { select: { id: true, name: true } } },
       orderBy: { createdAt: 'desc' },
       take: 200,
@@ -231,10 +273,12 @@ export class PasswordLinksService {
   // ------------------------------------------------------------------
   // Public (anonymous, possession of the token is the only credential)
   // ------------------------------------------------------------------
+  // The token arrives in the JSON body, never in a path or query string.
+  // These methods never log it, audit it or put it in an error.
 
   /** Metadata only. Never consumes a view and never returns a secret. */
   async publicMeta(token: string): Promise<PublicPasswordLinkMeta> {
-    const link = await this.findUsable(token);
+    const link = await this.findUsable(token, this.prisma);
     if (link.kind === 'SHARE') {
       return {
         kind: 'share',
@@ -255,19 +299,23 @@ export class PasswordLinksService {
   }
 
   async publicReveal(token: string, meta: AuditMeta): Promise<PublicPasswordLinkReveal> {
-    const link = await this.findUsable(token);
-    if (link.kind !== 'SHARE') throw linkUnavailable();
-
-    // Consume one view atomically. Two concurrent reveals of the last view
-    // cannot both win: the conditional update matches at most once.
-    const viewNumber = await this.consumeView(link.id, link.maxViews);
-    if (viewNumber === null) throw linkUnavailable();
-
-    const revealed = await this.passwords.revealForShareLink(
-      link.companyId,
-      link.passwordId,
-      link.fields as PasswordShareField[],
-    );
+    // Everything that decides whether this view may happen, the view itself
+    // and the decryption share ONE transaction. A decrypt failure (or an
+    // archived password) rolls the view back, so a view is never spent on
+    // nothing, and two concurrent reveals of the last view cannot both win.
+    const { link, viewNumber, revealed } = await this.prisma.$transaction(async (tx) => {
+      const found = await this.findUsable(token, tx);
+      if (found.kind !== 'SHARE') throw linkUnavailable();
+      const n = await this.consumeView(tx, found.id, found.maxViews);
+      if (n === null) throw linkUnavailable();
+      const data = await this.passwords.revealForShareLink(
+        tx,
+        found.companyId,
+        found.passwordId,
+        found.fields as PasswordShareField[],
+      );
+      return { link: found, viewNumber: n, revealed: data };
+    });
 
     await this.audit.log({
       actorId: null,
@@ -303,16 +351,58 @@ export class PasswordLinksService {
     };
   }
 
+  /**
+   * Records what a customer sent as a PENDING submission for staff review.
+   * It never writes the password. The availability checks, the single-use
+   * consume and the submission insert are one transaction, so a link revoked
+   * a moment ago cannot still land a submission, and a failed insert does
+   * not spend the link.
+   */
   async publicSubmit(
-    token: string,
-    input: SubmitPasswordLinkInput,
+    body: SubmitPasswordLinkBody,
     meta: AuditMeta,
   ): Promise<SubmitPasswordLinkResponse> {
-    const link = await this.findUsable(token);
-    if (link.kind !== 'REQUEST') throw linkUnavailable();
+    const { token, ...input } = body;
+    const { link, submissionId, fields } = await this.prisma.$transaction(async (tx) => {
+      const found = await this.findUsable(token, tx);
+      if (found.kind !== 'REQUEST') throw linkUnavailable();
 
-    // Consumes the link in the same transaction as the write.
-    const { changedFields } = await this.passwords.applyLinkSubmission(link, input, meta);
+      // The link grants exactly the fields staff chose: all of them, and no others.
+      const supplied = (Object.keys(input) as PasswordRequestField[]).filter(
+        (k) => input[k] !== undefined,
+      );
+      const requested = new Set<string>(found.fields);
+      const unrequested = supplied.filter((k) => !requested.has(k));
+      const missing = found.fields.filter((k) => !supplied.includes(k as PasswordRequestField));
+      if (unrequested.length > 0 || missing.length > 0) {
+        throw new BadRequestException({
+          error: 'FieldsMismatch',
+          message: 'Send exactly the requested fields.',
+          ...(unrequested.length > 0 ? { unexpected: unrequested } : {}),
+          ...(missing.length > 0 ? { missing } : {}),
+        });
+      }
+
+      // Single use, decided by the database: only one concurrent submit can
+      // flip this row. Throwing rolls the whole transaction back.
+      const now = new Date();
+      const consumed = await tx.passwordShareLink.updateMany({
+        where: {
+          id: found.id,
+          companyId: found.companyId,
+          passwordId: found.passwordId,
+          kind: 'REQUEST',
+          revokedAt: null,
+          expiresAt: { gt: now },
+          viewCount: 0,
+        },
+        data: { viewCount: 1, consumedAt: now },
+      });
+      if (consumed.count === 0) throw linkUnavailable();
+
+      const recorded = await this.submissions.record(tx, found, input, meta.ip ?? null);
+      return { link: found, submissionId: recorded.id, fields: recorded.fields };
+    });
 
     await this.audit.log({
       actorId: null,
@@ -323,7 +413,8 @@ export class PasswordLinksService {
       ip: meta.ip,
       userAgent: meta.userAgent,
       before: null,
-      after: { linkId: link.id, changedFields, ip: meta.ip },
+      // Field names only. Never a value.
+      after: { linkId: link.id, submissionId, fields, ip: meta.ip },
     });
 
     await this.notifyCreator(link);
@@ -332,19 +423,30 @@ export class PasswordLinksService {
   }
 
   /**
-   * Looks a token up by its hash and applies every availability rule. All
-   * failures are the same 404 so a caller learns nothing about why.
+   * Looks a token up by its hash and applies every availability rule, then
+   * re-checks that the creator may STILL hand this out. All failures are the
+   * same 404 so a caller learns nothing about why.
    */
-  private async findUsable(token: string) {
+  private async findUsable(token: string, db: Db) {
     // Bound the work for junk input; a real token is 43 base64url chars.
     if (typeof token !== 'string' || token.length < 20 || token.length > 128) {
       throw linkUnavailable();
     }
-    const link = await this.prisma.passwordShareLink.findUnique({
+    const link = await db.passwordShareLink.findUnique({
       where: { tokenHash: PasswordLinksService.hashToken(token) },
       include: {
-        password: { select: { name: true, archivedAt: true } },
-        creator: { select: { isActive: true } },
+        password: {
+          select: {
+            name: true,
+            archivedAt: true,
+            requireReasonToView: true,
+            visibleToClients: true,
+            restrictedToUserIds: true,
+          },
+        },
+        creator: {
+          select: { id: true, isActive: true, role: true, globalAccess: true, platformCapabilities: true },
+        },
       },
     });
     if (!link) throw linkUnavailable();
@@ -352,45 +454,96 @@ export class PasswordLinksService {
     if (link.expiresAt.getTime() <= Date.now()) throw linkUnavailable();
     if (link.viewCount >= link.maxViews) throw linkUnavailable();
     if (link.password.archivedAt !== null) throw linkUnavailable();
-    // A deactivated creator can no longer authorise access.
-    if (!link.creator.isActive) throw linkUnavailable();
     if (!(await this.settings.passwordShareLinksEnabled())) throw linkUnavailable();
+    if (!(await this.creatorMayServe(link))) throw linkUnavailable();
     return link;
   }
 
   /**
-   * Consumes one view in a single transaction and returns its number, or
-   * null when no view could be taken. The conditional `updateMany` holds the
-   * row lock until commit, so the read-back in the same transaction sees
-   * exactly this call's count, and `consumedAt` is set when the last view
-   * is used.
+   * A link is the creator's authority, lent to whoever holds it. It is only
+   * as good as that authority is NOW: the creator must still be an active
+   * staff member who holds `password.reveal` (share) or `password.write`
+   * (request) for the company, and must still be able to read this password
+   * (its allow-list, their membership and any contractor expiry). A share
+   * link on a password that has since become `requireReasonToView` is dead:
+   * the reason was given for a different policy.
    */
-  private async consumeView(linkId: string, maxViews: number): Promise<number | null> {
-    return this.prisma.$transaction(async (tx) => {
-      const now = new Date();
-      const { count } = await tx.passwordShareLink.updateMany({
-        where: {
-          id: linkId,
-          kind: 'SHARE',
-          revokedAt: null,
-          expiresAt: { gt: now },
-          viewCount: { lt: maxViews },
-        },
-        data: { viewCount: { increment: 1 } },
-      });
-      if (count === 0) return null;
-      const row = await tx.passwordShareLink.findUniqueOrThrow({
-        where: { id: linkId },
-        select: { viewCount: true },
-      });
-      if (row.viewCount >= maxViews) {
-        await tx.passwordShareLink.updateMany({
-          where: { id: linkId, consumedAt: null },
-          data: { consumedAt: now },
-        });
-      }
-      return row.viewCount;
+  private async creatorMayServe(link: {
+    kind: DbKind;
+    companyId: string;
+    creator: {
+      id: string;
+      isActive: boolean;
+      role: AuthedUser['role'];
+      globalAccess: AuthedUser['globalAccess'];
+      platformCapabilities: AuthedUser['platformCapabilities'];
+    };
+    password: { requireReasonToView: boolean; visibleToClients: boolean; restrictedToUserIds: string[] };
+  }): Promise<boolean> {
+    const { creator, password } = link;
+    if (!creator.isActive || creator.role === 'CLIENT_USER') return false;
+    if (link.kind === 'SHARE' && password.requireReasonToView) return false;
+
+    const principal = {
+      id: creator.id,
+      role: creator.role,
+      globalAccess: creator.globalAccess ?? null,
+      platformCapabilities: creator.platformCapabilities ?? [],
+    };
+    const action = link.kind === 'SHARE' ? 'password.reveal' : 'password.write';
+    const decision = await this.permissions.can(principal, action, { companyId: link.companyId });
+    if (!decision.allowed) return false;
+
+    const policy = await this.settings.passwordAccessPolicy();
+    const memberships =
+      creator.role === 'SUPER_ADMIN'
+        ? []
+        : await this.permissions.loadMemberships(creator.id, { fresh: true });
+    const passwordAccess = resolvePasswordAccessScope(principal, policy, memberships);
+    return canReadPassword(
+      { id: creator.id, role: creator.role, passwordAccess },
+      {
+        companyId: link.companyId,
+        visibleToClients: password.visibleToClients,
+        restrictedToUserIds: password.restrictedToUserIds,
+      },
+    );
+  }
+
+  /**
+   * Consumes one view and returns its number, or null when no view could be
+   * taken. Runs on the caller's transaction. The conditional `updateMany`
+   * holds the row lock until commit, so the read-back sees exactly this
+   * call's count, and `consumedAt` is set when the last view is used.
+   */
+  private async consumeView(
+    tx: Db,
+    linkId: string,
+    maxViews: number,
+  ): Promise<number | null> {
+    const now = new Date();
+    const { count } = await tx.passwordShareLink.updateMany({
+      where: {
+        id: linkId,
+        kind: 'SHARE',
+        revokedAt: null,
+        expiresAt: { gt: now },
+        viewCount: { lt: maxViews },
+      },
+      data: { viewCount: { increment: 1 } },
     });
+    if (count === 0) return null;
+    const row = await tx.passwordShareLink.findUniqueOrThrow({
+      where: { id: linkId },
+      select: { viewCount: true },
+    });
+    if (row.viewCount >= maxViews) {
+      await tx.passwordShareLink.updateMany({
+        where: { id: linkId, consumedAt: null },
+        data: { consumedAt: now },
+      });
+    }
+    return row.viewCount;
   }
 
   /**
@@ -411,7 +564,7 @@ export class PasswordLinksService {
       await this.email.send({
         to: creator.email,
         subject: 'Customer submitted details',
-        text: `A customer submitted details for "${link.password.name}" through the request link you created. Open the password in Weavestream to review them. The previous values remain available in its version history.`,
+        text: `A customer submitted details for "${link.password.name}" through the request link you created. Nothing has been changed yet: open the password in Weavestream to review them, then accept or reject.`,
       });
     } catch (err) {
       if (err instanceof EmailNotConfiguredError) return;

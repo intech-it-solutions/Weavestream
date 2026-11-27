@@ -178,6 +178,19 @@ export function canWriteCompany(
 }
 
 /**
+ * Whether the viewer holds `password.reveal` for the company. Mirrors the
+ * API rule (FULL and READONLY both may; no access may not). Used to decide
+ * whether to OFFER reveal-gated actions such as creating a share link or
+ * revealing a customer submission. A UI hint only: the API enforces it.
+ */
+export function canRevealCompanyPasswords(
+  me: ViewerLike | null | undefined,
+  companyId: string,
+): boolean {
+  return effectiveCompanyAccess(me, companyId) !== 'NONE';
+}
+
+/**
  * Capability check. SUPER_ADMIN implicitly holds every capability; an
  * OPERATOR holds only the ones explicitly granted on `User.platformCapabilities`.
  * CONTRACTOR/CLIENT_USER never hold capabilities.

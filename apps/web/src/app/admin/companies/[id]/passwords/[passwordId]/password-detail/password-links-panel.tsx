@@ -44,19 +44,21 @@ const viewsLabel = (l: PasswordLinkSummary) =>
 /**
  * Share and request links for one password. Lists status only: the token is
  * never returned after creation, so there is nothing to copy here. Revoke is
- * offered on live links; it needs `password.reveal` for a share link (anyone
- * who can see this page) and `password.write` for a request link (`canManage`).
+ * offered on live links; it needs `password.reveal` for a share link
+ * (`canReveal`) and `password.write` for a request link (`canManage`).
  */
 export function PasswordLinksPanel({
   companyId,
   passwordId,
   links,
   canManage,
+  canReveal,
 }: {
   companyId: string;
   passwordId: string;
   links: PasswordLinkSummary[];
   canManage: boolean;
+  canReveal: boolean;
 }) {
   const router = useRouter();
   const toast = useToast();
@@ -65,7 +67,7 @@ export function PasswordLinksPanel({
   const [pending, setPending] = useState(false);
 
   const canRevoke = (l: PasswordLinkSummary) =>
-    l.status === 'active' && (l.kind === 'SHARE' || canManage);
+    l.status === 'active' && (l.kind === 'SHARE' ? canReveal : canManage);
 
   async function revoke(link: PasswordLinkSummary) {
     setPending(true);

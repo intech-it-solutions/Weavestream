@@ -45,6 +45,7 @@ export function PasswordHeaderActions({
   password,
   folders,
   canManage,
+  canReveal,
   generatorDefaults,
   shareLinksEnabled,
 }: {
@@ -52,6 +53,8 @@ export function PasswordHeaderActions({
   password: PasswordDetail;
   folders: PasswordFolderSchema[];
   canManage: boolean;
+  /** `password.reveal`: required to create a share link. */
+  canReveal: boolean;
   generatorDefaults: PasswordGeneratorDefaults;
   /**
    * The instance switch for share and request links. Both menu rows are
@@ -112,10 +115,9 @@ export function PasswordHeaderActions({
   }
 
   const archived = !!password.archivedAt;
-  // Share needs `password.reveal` (everyone who can open this page has it);
-  // request needs `password.write`, which is `canManage`. Neither is offered
+  // Share needs `password.reveal` (`canReveal`); request needs `password.write`, which is `canManage`. Neither is offered
   // on an archived password: the API refuses it and the links would be dead.
-  const showShare = shareLinksEnabled && !archived;
+  const showShare = shareLinksEnabled && canReveal && !archived;
   const showRequest = shareLinksEnabled && canManage && !archived;
 
   return (

@@ -45,6 +45,7 @@ export const TENANT_SCOPED_MODELS = new Set<string>([
   // filter on it. The anonymous public endpoints run with no tenant context
   // (no session), so the middleware does not apply to them.
   'PasswordShareLink',
+  'PasswordLinkSubmission',
   // Phase 11: integration framework. The top-level `Integration`,
   // `IntegrationSecret`, and `IntegrationSyncRun` rows are GLOBAL
   // (no companyId) and are SUPER_ADMIN-gated at the HTTP layer; they

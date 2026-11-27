@@ -1,8 +1,8 @@
 -- Password share links and password request links.
 --
 -- A SHARE link lets an anonymous holder view one password a limited number of
--- times; a REQUEST link lets an anonymous holder write the fields staff asked
--- for. Only the SHA-256 hash of the token is stored. The instance switch is
+-- times; a REQUEST link lets an anonymous holder submit the fields staff asked
+-- for, which then wait for staff review (password_link_submissions). Only the SHA-256 hash of the token is stored. The instance switch is
 -- off by default, so existing instances behave as before until an admin turns
 -- it on. Numbered 0100 on purpose: 0096 to 0099 are taken by open PRs.
 CREATE TYPE "PasswordShareLinkKind" AS ENUM ('SHARE', 'REQUEST');
@@ -37,7 +37,12 @@ CREATE TABLE "password_share_links" (
     CONSTRAINT "password_share_links_views_check"
         CHECK ("max_views" BETWEEN 1 AND 10 AND "view_count" >= 0),
     CONSTRAINT "password_share_links_message_check"
-        CHECK ("message" IS NULL OR char_length("message") <= 500)
+        CHECK ("message" IS NULL OR char_length("message") <= 500),
+    -- A request link is single use; only a share link has a view budget.
+    CONSTRAINT "password_share_links_request_single_use_check"
+        CHECK ("kind" <> 'REQUEST' OR "max_views" = 1),
+    CONSTRAINT "password_share_links_expiry_check"
+        CHECK ("expires_at" > "created_at")
 );
 
 CREATE UNIQUE INDEX "password_share_links_token_hash_key" ON "password_share_links"("token_hash");
@@ -56,3 +61,50 @@ ALTER TABLE "password_share_links"
 ALTER TABLE "password_share_links"
     ADD CONSTRAINT "password_share_links_revoked_by_id_fkey"
     FOREIGN KEY ("revoked_by_id") REFERENCES "users"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+
+-- Customer submissions through a request link. They wait here for staff review
+-- and never write the password row. Ciphertexts are NULLed once a decision is
+-- made (by the service, in the same step), so only a PENDING row holds secrets.
+CREATE TYPE "PasswordLinkSubmissionStatus" AS ENUM ('PENDING', 'ACCEPTED', 'REJECTED', 'SUPERSEDED');
+
+CREATE TABLE "password_link_submissions" (
+    "id"                      UUID                           NOT NULL DEFAULT gen_random_uuid(),
+    "company_id"              UUID                           NOT NULL,
+    "password_id"             UUID                           NOT NULL,
+    "link_id"                 UUID,
+    "fields"                  TEXT[]                         NOT NULL DEFAULT ARRAY[]::TEXT[],
+    "password_ciphertext"     TEXT,
+    "username_ciphertext"     TEXT,
+    "url_ciphertext"          TEXT,
+    "notes_ciphertext"        TEXT,
+    "totp_secret_ciphertext"  TEXT,
+    "totp_algorithm"          "TotpAlgo",
+    "totp_digits"             INTEGER,
+    "totp_period"             INTEGER,
+    "submitted_at"            TIMESTAMP(3)                   NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "submitter_ip"            TEXT,
+    "status"                  "PasswordLinkSubmissionStatus" NOT NULL DEFAULT 'PENDING',
+    "decided_by_id"           UUID,
+    "decided_at"              TIMESTAMP(3),
+
+    CONSTRAINT "password_link_submissions_pkey" PRIMARY KEY ("id"),
+    CONSTRAINT "password_link_submissions_fields_check"
+        CHECK ("fields" <@ ARRAY['username', 'password', 'url', 'totp', 'notes']::TEXT[])
+);
+
+CREATE UNIQUE INDEX "password_link_submissions_link_id_key" ON "password_link_submissions"("link_id");
+CREATE INDEX "password_link_submissions_company_password_status_idx"
+    ON "password_link_submissions"("company_id", "password_id", "status");
+
+ALTER TABLE "password_link_submissions"
+    ADD CONSTRAINT "password_link_submissions_company_id_fkey"
+    FOREIGN KEY ("company_id") REFERENCES "companies"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+ALTER TABLE "password_link_submissions"
+    ADD CONSTRAINT "password_link_submissions_password_id_fkey"
+    FOREIGN KEY ("password_id") REFERENCES "passwords"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+ALTER TABLE "password_link_submissions"
+    ADD CONSTRAINT "password_link_submissions_link_id_fkey"
+    FOREIGN KEY ("link_id") REFERENCES "password_share_links"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+ALTER TABLE "password_link_submissions"
+    ADD CONSTRAINT "password_link_submissions_decided_by_id_fkey"
+    FOREIGN KEY ("decided_by_id") REFERENCES "users"("id") ON DELETE SET NULL ON UPDATE CASCADE;

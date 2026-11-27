@@ -1,6 +1,7 @@
 import {
   activeMembershipFor,
   canReadCompany,
+  canRevealCompanyPasswords,
   canWriteCompany,
   effectiveCompanyAccess,
   hasAnyCapability,
@@ -99,6 +100,18 @@ describe('canReadCompany / canWriteCompany', () => {
     expect(canWriteCompany(full, CO)).toBe(true);
 
     expect(canReadCompany(viewer({}), CO)).toBe(false);
+  });
+});
+
+describe('canRevealCompanyPasswords', () => {
+  it('follows password.reveal: FULL and READONLY may, no access may not', () => {
+    const readonly = viewer({ memberships: [{ role: 'READONLY', expiresAt: null, companyId: CO }] });
+    const full = viewer({ memberships: [{ role: 'FULL', expiresAt: null, companyId: CO }] });
+    expect(canRevealCompanyPasswords(readonly, CO)).toBe(true);
+    expect(canRevealCompanyPasswords(full, CO)).toBe(true);
+    expect(canRevealCompanyPasswords(viewer({}), CO)).toBe(false);
+    expect(canRevealCompanyPasswords(readonly, OTHER)).toBe(false);
+    expect(canRevealCompanyPasswords(null, CO)).toBe(false);
   });
 });
 
