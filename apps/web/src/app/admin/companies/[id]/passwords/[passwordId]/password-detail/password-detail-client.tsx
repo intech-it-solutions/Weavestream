@@ -313,15 +313,6 @@ export function PasswordDetailClient({
               <div style={{ color: 'var(--muted)', fontSize: 13 }}>No notes.</div>
             )}
           </Panel>
-
-          {/*
-            Access history is always visible to staff, so it sits in the main
-            column, not behind the ShowMore disclosure. Staff only: a portal
-            user never sees it, whatever the page passes.
-          */}
-          {canViewAccessHistory && isOperator(me.role) && (
-            <AccessHistoryPanel companyId={companyId} passwordId={password.id} />
-          )}
         </div>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
@@ -338,6 +329,15 @@ export function PasswordDetailClient({
             entityId={password.id}
             editable={canManage && !password.archivedAt}
           />
+
+          {/*
+            Access history sits directly under Attachments and outside the
+            ShowMore disclosure, so staff always see it. Staff only: a portal
+            user never sees it, whatever the page passes.
+          */}
+          {canViewAccessHistory && isOperator(me.role) && (
+            <AccessHistoryPanel companyId={companyId} passwordId={password.id} />
+          )}
 
           {/*
             Details, internal access, and version history are system
