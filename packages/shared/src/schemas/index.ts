@@ -19,6 +19,7 @@ export * from './domain.js';
 export * from './ui-preferences.js';
 export * from './password.js';
 export * from './password-folder.js';
+export * from './password-share-link.js';
 export * from './password-generator.js';
 export * from './integration.js';
 export * from './integration-section.js';

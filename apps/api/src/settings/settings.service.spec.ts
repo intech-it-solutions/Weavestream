@@ -38,6 +38,7 @@ function baseRow(overrides: Partial<Record<string, unknown>> = {}) {
     articleDefaultEditorMode: 'tiptap',
     apiKeysEnabled: false,
     mcpRemoteEnabled: false,
+    passwordShareLinksEnabled: false,
     mcpClientPolicy: 'claude_chatgpt',
     passwordAccessMode: 'all_users',
     passwordAccessUserIds: [] as string[],
@@ -90,6 +91,7 @@ describe('SettingsService.get', () => {
       articleDefaultEditorMode: 'tiptap',
       apiKeysEnabled: false,
       mcpRemoteEnabled: false,
+      passwordShareLinksEnabled: false,
       mcpClientPolicy: 'claude_chatgpt',
       passwordAccessMode: 'all_users',
       updatedAt: NOW.toISOString(),
@@ -324,6 +326,56 @@ describe('SettingsService API key switch', () => {
     const reads = prisma.systemSetting.findUnique.mock.calls.length;
     await svc.apiKeysEnabled();
     expect(prisma.systemSetting.findUnique.mock.calls.length).toBe(reads + 1);
+  });
+});
+
+describe('SettingsService password share link switch', () => {
+  it('is off by default and exposed in the DTO', async () => {
+    const prisma = makePrisma();
+    prisma.systemSetting.findUnique.mockResolvedValue(baseRow());
+    const svc = new SettingsService(prisma as never, makeAudit() as never);
+    await expect(svc.passwordShareLinksEnabled()).resolves.toBe(false);
+    await expect(svc.get()).resolves.toMatchObject({ passwordShareLinksEnabled: false });
+  });
+
+  it('writes and audits in one transaction, then drops the cache', async () => {
+    const prisma = makePrisma();
+    prisma.systemSetting.findUnique.mockResolvedValue(baseRow());
+    prisma.systemSetting.findUniqueOrThrow.mockResolvedValue({ passwordShareLinksEnabled: false });
+    prisma.systemSetting.update.mockResolvedValue(baseRow({ passwordShareLinksEnabled: true }));
+    const audit = makeAudit();
+    const svc = new SettingsService(prisma as never, audit as never);
+
+    await svc.passwordShareLinksEnabled(); // warm the cache with "off"
+    const out = await svc.setPasswordShareLinksEnabled(ACTOR, true, META);
+    prisma.systemSetting.findUnique.mockResolvedValue(baseRow({ passwordShareLinksEnabled: true }));
+
+    expect(out.passwordShareLinksEnabled).toBe(true);
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+    expect(prisma.systemSetting.update).toHaveBeenCalledWith({
+      where: { id: 'singleton' },
+      data: { passwordShareLinksEnabled: true, updatedBy: 'actor-1' },
+    });
+    expect(audit.log).not.toHaveBeenCalled();
+    expect(audit.logWithClient.mock.calls[0][0]).toBe(prisma);
+    expect(audit.logWithClient.mock.calls[0][1]).toMatchObject({
+      action: 'settings.password_share_links.toggle',
+      before: { passwordShareLinksEnabled: false },
+      after: { passwordShareLinksEnabled: true },
+    });
+    await expect(svc.passwordShareLinksEnabled()).resolves.toBe(true);
+  });
+
+  it('fails as a whole when the audit write fails', async () => {
+    const prisma = makePrisma();
+    prisma.systemSetting.findUnique.mockResolvedValue(baseRow({ passwordShareLinksEnabled: true }));
+    prisma.systemSetting.findUniqueOrThrow.mockResolvedValue({ passwordShareLinksEnabled: true });
+    prisma.systemSetting.update.mockResolvedValue(baseRow({ passwordShareLinksEnabled: false }));
+    const audit = makeAudit();
+    audit.logWithClient.mockRejectedValueOnce(new Error('audit down'));
+    const svc = new SettingsService(prisma as never, audit as never);
+
+    await expect(svc.setPasswordShareLinksEnabled(ACTOR, false, META)).rejects.toThrow('audit down');
   });
 });
 

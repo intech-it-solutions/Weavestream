@@ -1,4 +1,4 @@
-import { updateMcpClientPolicySchema } from '@weavestream/shared';
+import { updateMcpClientPolicySchema, updatePasswordShareLinksSettingSchema } from '@weavestream/shared';
 import { REQUIRE_PERMISSION_KEY } from '../rbac/require-permission.decorator.js';
 import { REQUIRE_STEP_UP_KEY } from '../auth/step-up/require-step-up.decorator.js';
 import { INTERACTIVE_ONLY_KEY } from '../auth/interactive-only.decorator.js';
@@ -11,7 +11,7 @@ describe('SettingsController access settings', () => {
 
   // `@InteractiveOnly()` is what refuses an API key or a remote AI
   // connection: neither can change which apps may connect.
-  it.each(['setApiKeys', 'setMcpRemote', 'setMcpClientPolicy'] as const)(
+  it.each(['setApiKeys', 'setMcpRemote', 'setMcpClientPolicy', 'setPasswordShareLinks'] as const)(
     '%s needs settings.manage, a step-up and an interactive session',
     (method) => {
       expect(meta(REQUIRE_PERMISSION_KEY, proto[method])).toEqual({
@@ -22,6 +22,26 @@ describe('SettingsController access settings', () => {
       expect(meta(INTERACTIVE_ONLY_KEY, proto[method])).toBe(true);
     },
   );
+
+  it('passes the share link switch value and request meta to the service', async () => {
+    const settings = { setPasswordShareLinksEnabled: jest.fn().mockResolvedValue({}) };
+    const controller = new SettingsController(settings as never);
+    const user = { id: 'u1' } as never;
+    const req = { headers: { 'user-agent': 'jest' }, ip: '127.0.0.1', socket: {} } as never;
+    await controller.setPasswordShareLinks(user, { enabled: true }, req);
+    expect(settings.setPasswordShareLinksEnabled).toHaveBeenCalledWith(
+      user,
+      true,
+      expect.objectContaining({ userAgent: 'jest' }),
+    );
+  });
+
+  it('accepts only a strict boolean for the share link switch', () => {
+    expect(updatePasswordShareLinksSettingSchema.safeParse({ enabled: true }).success).toBe(true);
+    for (const body of [{}, { enabled: 'yes' }, { enabled: true, extra: 1 }]) {
+      expect(updatePasswordShareLinksSettingSchema.safeParse(body).success).toBe(false);
+    }
+  });
 
   it('accepts only the two client policies', () => {
     expect(updateMcpClientPolicySchema.safeParse({ policy: 'claude_chatgpt' }).success).toBe(true);

@@ -37,6 +37,7 @@ export interface SystemSettingsDTO {
   articleDefaultEditorMode: ArticleEditorMode;
   apiKeysEnabled: boolean;
   mcpRemoteEnabled: boolean;
+  passwordShareLinksEnabled: boolean;
   mcpClientPolicy: McpClientPolicy;
   /** Mode only — the global user list never leaves `passwordAccessPolicy()`. */
   passwordAccessMode: PasswordAccessMode;
@@ -190,6 +191,35 @@ export class SettingsService {
     meta: { ip: string; userAgent: string },
   ): Promise<SystemSettingsDTO> {
     return this.setAccessSwitch('mcpRemoteEnabled', AUDIT_ACTIONS.settings.mcpRemoteToggle, actor, enabled, meta);
+  }
+
+  /**
+   * Whether password share and request links are on. Read on every staff
+   * create and every public link call, through the same 5 s cache as
+   * `apiKeysEnabled()`: a switch-off kills every link on this replica at
+   * once and on others within the TTL.
+   */
+  async passwordShareLinksEnabled(): Promise<boolean> {
+    return (await this.get()).passwordShareLinksEnabled;
+  }
+
+  /**
+   * Turn password share and request links on or off. Off refuses every
+   * create and makes every existing link answer as unavailable; links are
+   * kept, so turning it back on revives the unexpired ones.
+   */
+  async setPasswordShareLinksEnabled(
+    actor: AuthedUser,
+    enabled: boolean,
+    meta: { ip: string; userAgent: string },
+  ): Promise<SystemSettingsDTO> {
+    return this.setAccessSwitch(
+      'passwordShareLinksEnabled',
+      AUDIT_ACTIONS.settings.passwordShareLinksToggle,
+      actor,
+      enabled,
+      meta,
+    );
   }
 
   /**
@@ -392,6 +422,7 @@ export class SettingsService {
 type AccessValues = {
   apiKeysEnabled: boolean;
   mcpRemoteEnabled: boolean;
+  passwordShareLinksEnabled: boolean;
   mcpClientPolicy: McpClientPolicy;
 };
 type AccessField = keyof AccessValues;
@@ -407,6 +438,7 @@ type SystemSettingRow = {
   articleDefaultEditorMode: string;
   apiKeysEnabled: boolean;
   mcpRemoteEnabled: boolean;
+  passwordShareLinksEnabled: boolean;
   mcpClientPolicy: string;
   passwordAccessMode?: string;
   passwordAccessUserIds?: string[];
@@ -485,6 +517,7 @@ function toDto(row: SystemSettingRow): SystemSettingsDTO {
     articleDefaultEditorMode: readDefaultEditorMode(row.articleDefaultEditorMode),
     apiKeysEnabled: row.apiKeysEnabled,
     mcpRemoteEnabled: row.mcpRemoteEnabled,
+    passwordShareLinksEnabled: row.passwordShareLinksEnabled,
     mcpClientPolicy: readMcpClientPolicy(row.mcpClientPolicy),
     passwordAccessMode: readPasswordAccessMode(row.passwordAccessMode),
     updatedAt: row.updatedAt.toISOString(),

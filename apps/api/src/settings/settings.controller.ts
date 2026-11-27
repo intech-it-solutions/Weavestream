@@ -5,12 +5,14 @@ import {
   updateMcpClientPolicySchema,
   updateMcpRemoteSettingSchema,
   updatePasswordAccessPolicySchema,
+  updatePasswordShareLinksSettingSchema,
   updateSettingsSchema,
   type UpdateApiKeysSettingInput,
   type UpdateMcpClientPolicyInput,
   type PasswordAccessPolicy,
   type UpdateMcpRemoteSettingInput,
   type UpdatePasswordAccessPolicyInput,
+  type UpdatePasswordShareLinksSettingInput,
   type UpdateSettingsInput,
 } from '@weavestream/shared';
 import { SettingsService } from './settings.service.js';
@@ -86,6 +88,24 @@ export class SettingsController {
     @Req() req: Request,
   ) {
     return this.settings.setMcpRemoteEnabled(user, dto.enabled, requestMetaOf(req));
+  }
+
+  /**
+   * Turn password share and request links on or off for the instance. Same
+   * rules as the switches above: step-up, and never reachable by an API key
+   * or a connection.
+   */
+  @Put('password-share-links')
+  @RequirePermission('settings.manage')
+  @RequireStepUp()
+  @InteractiveOnly()
+  async setPasswordShareLinks(
+    @CurrentUser() user: AuthedUser,
+    @Body(new ZodBody(updatePasswordShareLinksSettingSchema))
+    dto: UpdatePasswordShareLinksSettingInput,
+    @Req() req: Request,
+  ) {
+    return this.settings.setPasswordShareLinksEnabled(user, dto.enabled, requestMetaOf(req));
   }
 
   /**

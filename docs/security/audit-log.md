@@ -15,6 +15,7 @@ Every create, update, delete, archive, restore, and sensitive access operation w
 
 - **Asset** create, update, archive, restore, version restore (`asset.version.restored`, field names only), history redaction (`asset.version.redacted`, ids and counts only), version prune from the CLI (`asset.versions.pruned`, counts only), CSV export (`asset.export`, including layout, column mode, field slugs, row count, truncation, and filter metadata)
 - **Password** create, update, archive, restore, **reveal** (each decryption), version restore
+- **Password share and request links** created (`password.share_link.created`), viewed (`password.share_link.viewed`), submitted (`password.share_link.submitted`) and revoked (`password.share_link.revoked`)
 - **Article** create, update, move, archive, restore
 - **Company** create, update, archive, restore
 - **User** create, update, deactivate, role change, password change, MFA reset, invite created/accepted
@@ -32,6 +33,7 @@ Every create, update, delete, archive, restore, and sensitive access operation w
 - **Single sign-on** sign-in success and failure (`auth.sso.login.success`, `auth.sso.login.failure`), a first sign-in linked to an existing user (`auth.sso.link`) or creating one (`auth.sso.provision`), a provider re-authentication that opened the step-up window (`auth.sso.stepup`), and a user unlinking their provider account (`auth.sso.unlink`). A user linking their own account is `auth.sso.link` with reason `self_service`. Failures carry a fixed reason code, never a token, code or claim set.
 - **Settings** single sign-on configuration saves (`settings.sso.change`, field names only plus whether the client secret was set, cleared or unchanged, never a value) and connection tests (`settings.sso.test`, issuer host and outcome flags only)
 - **Settings** the API key and remote AI connection switches (`settings.api_keys.toggle`, `settings.mcp_remote.toggle`), and which AI apps can connect (`settings.mcp_client_policy.change`)
+- **Settings** the password share and request link switch (`settings.password_share_links.toggle`)
 - **Settings** global password access policy changes (`settings.password_access_policy.change`), including before/after modes and selected user IDs, plus the acting session row ID
 
 ## Audit Entry Fields
@@ -54,6 +56,17 @@ Every create, update, delete, archive, restore, and sensitive access operation w
 | `mcpConnectionId` | The remote AI connection (an AI app such as Claude or ChatGPT) that performed the action, when it came through [`/mcp`](/integrations/mcp/) |
 
 For password operations, the `before`/`after` blobs contain metadata only (name, username, URL, tag). Ciphertext is never written to the audit log. Reveal entries log the password ID and actor only — the plaintext is never recorded.
+
+Share and request link rows follow the same rule: they carry ids, field names and limits, never the token and never a secret value.
+
+| Action | Actor | `after` carries |
+|---|---|---|
+| `password.share_link.created` | The signed-in creator | `linkId`, `kind`, `fields`, `expiresAt`, `maxViews`, and the `reason` when the credential requires one |
+| `password.share_link.viewed` | None (`actorId` is null: the viewer is anonymous) | `linkId`, `ip`, `viewNumber` |
+| `password.share_link.submitted` | None (anonymous) | `linkId`, `changedFields`, `ip`. A normal `password.updated` row is written too, with `viaLinkId` set |
+| `password.share_link.revoked` | The signed-in user who revoked it | `linkId`, `kind` |
+
+The versions a customer submission creates are attributed to the link's creator, because a version needs a user. The `password.updated` and `password.share_link.submitted` rows have no actor and name the link instead. See [Password Share Links](/security/password-share-links/).
 
 For integration sync operations, tenant-scoped audit rows carry the affected `assetId` and `companyId` so operators can trace which synced records touched their data, even though they cannot manage the integration itself.
 

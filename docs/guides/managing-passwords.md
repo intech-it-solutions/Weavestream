@@ -65,6 +65,32 @@ No full passwords leave your server — only the first 5 characters of the SHA-1
 
 Every reveal is logged to the audit trail with your username, IP address, and timestamp.
 
+## Sending a Password Through a Link
+
+Use a share link when a customer needs a password and you do not want to email or message it as plain text.
+
+1. Ask an administrator to turn on **Password share and request links** under **Admin > Settings** (once per instance).
+2. Open the credential's detail page.
+3. Open the actions menu and choose **Share via link...**.
+4. Tick the extra fields to include, pick an expiry and a number of views, and add a message if you like. If the credential requires a reason to view, enter it.
+5. Choose **Create link**, then **Copy**. The address is shown once only.
+6. Send the link to the customer. They press **Reveal** to see the password. Keep the expiry short and the views at 1 where you can.
+
+To cancel a link early, open the **Links** section on the credential's page and choose **Revoke**.
+
+## Asking a Customer for a Password
+
+Use a request link when the customer holds the details and you want them to fill in the blanks.
+
+1. Create the credential with the basic information you know. The password field cannot be empty, so enter a placeholder.
+2. Open the actions menu and choose **Request details from customer...**.
+3. Tick the fields the customer must supply (the password is ticked by default), pick an expiry and add a message.
+4. Choose **Create link**, then **Copy**, and send it.
+5. The customer opens the link, fills in the form and submits. They see none of your data.
+6. You get an email if SMTP is configured. Open the credential to review the new values. The old values are in [Version History](#version-history) if you need them back.
+
+A request link works once. If it expires or is used, create another.
+
 ## Copying Credentials
 
 Click the **Copy** icon next to any field (password, username, TOTP code) to copy it to the clipboard without displaying the value on screen.

@@ -45,6 +45,7 @@ import {
   DomainsController,
 } from './domains/domains.controller.js';
 import { PasswordsModule } from './passwords/passwords.module.js';
+import { PasswordLinksModule } from './passwords/password-links.module.js';
 import {
   PasswordFoldersController,
   PasswordsController,
@@ -177,6 +178,7 @@ const httpSerializers = {
     QueuesModule,
     DomainsModule,
     PasswordsModule,
+    PasswordLinksModule,
     ExpirationsModule,
     ExportsModule,
     IntegrationsModule,

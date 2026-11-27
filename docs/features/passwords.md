@@ -170,6 +170,34 @@ A role-only change needs no step-up. The `membership.create`, `membership.update
 
 Every time a credential's secret is decrypted and displayed, an entry is written to the audit log with the actor, timestamp, and IP address. This creates a tamper-resistant record of who accessed each credential and when.
 
+## Share and Request Links
+
+Two optional features let a credential cross the vault boundary without giving the other person an account. Both are off until an administrator turns on **Password share and request links** in **Admin > Settings**, and both are a documented, audited exception to the rule that secrets go only to signed-in users (see [Password Share Links](/security/password-share-links/)).
+
+### Share via link
+
+Creates a link to one credential. The recipient opens it, presses **Reveal**, and sees the password plus any extra fields you chose (username, URL, TOTP, notes).
+
+- Needs **password.reveal** and access to the credential. If the credential requires a reason to view, you must give one, and it is stored in the audit row.
+- Expires in 1 hour to 30 days (default 24 hours). Allows 1 to 10 views (default 1). A view is used only when the recipient presses **Reveal**.
+- TOTP is shown as the current code with a countdown, never as the secret.
+- You can add a plain-text message of up to 500 characters.
+
+### Request details from customer
+
+Creates a link that lets a customer **fill in** blank fields on a credential you set up. You choose which fields to ask for: username, password, URL, TOTP and notes.
+
+- Needs **password.write**.
+- The customer does not sign in and sees nothing that is stored, not even the credential's name. They see your message and a form with only the requested fields.
+- The link works once. Submitting writes the values, records a new version in [Version History](#version-history) (so earlier values stay restorable), and emails the creator when SMTP is configured.
+- Expires in 1 hour to 30 days (default 72 hours).
+
+### Managing links
+
+The credential's detail page has a **Links** section listing each link's kind, status (active, expired, used, revoked or disabled), expiry, views and creator. **Revoke** ends a link at once. A link also stops working when its credential is archived, when the switch is turned off, or when its creator is deactivated.
+
+The link address is shown once, when it is created. It cannot be recovered afterwards, so create a new link if you lose it.
+
 ## Expiration Tracking
 
 Passwords with an expiry date appear in the **Expirations** dashboard (`/admin/expirations`) alongside asset and domain expirations.

@@ -69,6 +69,7 @@ export const systemSettingsSchema = z.object({
   articleDefaultEditorMode: articleEditorModeSchema,
   apiKeysEnabled: z.boolean(),
   mcpRemoteEnabled: z.boolean(),
+  passwordShareLinksEnabled: z.boolean(),
   mcpClientPolicy: mcpClientPolicySchema,
   // Mode only. The user list is never in this DTO: `GET /settings` is
   // readable by every signed-in user.
@@ -107,6 +108,14 @@ export type UpdateApiKeysSettingInput = z.infer<typeof updateApiKeysSettingSchem
  */
 export const updateMcpRemoteSettingSchema = updateApiKeysSettingSchema;
 export type UpdateMcpRemoteSettingInput = UpdateApiKeysSettingInput;
+
+/**
+ * Same shape for the password share/request link switch
+ * (`PUT /settings/password-share-links`): it lets a secret leave the vault to
+ * an anonymous link holder, so it has the same step-up rules.
+ */
+export const updatePasswordShareLinksSettingSchema = updateApiKeysSettingSchema;
+export type UpdatePasswordShareLinksSettingInput = UpdateApiKeysSettingInput;
 
 /**
  * Which AI apps may connect (`PUT /settings/mcp-client-policy`). Same rules

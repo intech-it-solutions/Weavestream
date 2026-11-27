@@ -86,6 +86,10 @@ export const AUDIT_ACTIONS = {
     // Instance-wide remote MCP switch (`PUT /settings/mcp-remote`). `before`
     // and `after` carry `{ mcpRemoteEnabled }`.
     mcpRemoteToggle: 'settings.mcp_remote.toggle',
+    // Instance-wide password share/request link switch
+    // (`PUT /settings/password-share-links`). `before` and `after` carry
+    // `{ passwordShareLinksEnabled }`.
+    passwordShareLinksToggle: 'settings.password_share_links.toggle',
     // Which AI apps may connect (`PUT /settings/mcp-client-policy`).
     // `before` and `after` carry `{ mcpClientPolicy }`.
     mcpClientPolicyChange: 'settings.mcp_client_policy.change',
@@ -130,6 +134,14 @@ export const AUDIT_ACTIONS = {
     folderUpdate: 'password.folder.updated',
     folderArchive: 'password.folder.archived',
     folderRestore: 'password.folder.restored',
+    // Share and request links. `created` and `revoked` are written for a
+    // signed-in staff actor; `viewed` and `submitted` are written for the
+    // anonymous link holder (`actorId` null, `after.ip` set). Never carry a
+    // token or any secret value: ids, field names and counts only.
+    shareLinkCreated: 'password.share_link.created',
+    shareLinkViewed: 'password.share_link.viewed',
+    shareLinkSubmitted: 'password.share_link.submitted',
+    shareLinkRevoked: 'password.share_link.revoked',
   },
   // Bulk PDF vault export. Triggered by SUPER_ADMIN only. The
   // `triggered` row is written by the API the moment the job is

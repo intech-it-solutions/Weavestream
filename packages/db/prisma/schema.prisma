@@ -249,6 +249,8 @@ model User {
   changedAssetVersions    AssetVersion[]    @relation("AssetVersionChanger")
   createdPasswords        Password[]        @relation("PasswordCreator")
   updatedPasswords        Password[]        @relation("PasswordUpdater")
+  createdPasswordShareLinks PasswordShareLink[] @relation("PasswordShareLinkCreator")
+  revokedPasswordShareLinks PasswordShareLink[] @relation("PasswordShareLinkRevoker")
   createdRelations        Relation[]        @relation("RelationCreator")
   uploads                 Upload[]          @relation("UploadUploader")
 
@@ -313,6 +315,7 @@ model Company {
   memberships                        Membership[]
   starredBy                          StarredCompany[]
   passwords                          Password[]
+  passwordShareLinks                 PasswordShareLink[]
   passwordFolders                    PasswordFolder[]
   // Phase 11: per-tenant org-to-company mappings owned by a global
   // integration (Action1 organisation → Weavestream company).
@@ -1158,6 +1161,11 @@ model SystemSetting {
   // instance. While off, /mcp refuses every token and no consent is given;
   // connections are kept, so turning it back on restores them.
   mcpRemoteEnabled          Boolean  @default(false) @map("mcp_remote_enabled")
+  // Password share and request links (a deliberate, audited exception to
+  // "secrets only go to a signed-in principal") are off on a new instance.
+  // While off, no link can be created and every existing link answers as
+  // unavailable; links are kept, so turning it back on revives them.
+  passwordShareLinksEnabled Boolean  @default(false) @map("password_share_links_enabled")
   // Which AI apps may connect to /mcp: `claude_chatgpt` (only claude.ai and
   // ChatGPT, the default) or `any` (any CIMD client, dynamic registration
   // and loopback redirects). Free-form text guarded by a CHECK constraint
@@ -1488,6 +1496,7 @@ model Password {
   asset     Asset?            @relation(fields: [assetId], references: [id], onDelete: SetNull)
   versions  PasswordVersion[]
   starredBy StarredPassword[]
+  shareLinks PasswordShareLink[]
 
   creator User @relation("PasswordCreator", fields: [createdBy], references: [id], onDelete: Restrict)
   updater User @relation("PasswordUpdater", fields: [updatedBy], references: [id], onDelete: Restrict)
@@ -1534,6 +1543,43 @@ model PasswordVersion {
   @@index([companyId, createdAt], map: "password_versions_company_created_idx")
   @@index([passwordId, createdAt], map: "password_versions_password_created_idx")
   @@map("password_versions")
+}
+
+enum PasswordShareLinkKind {
+  SHARE
+  REQUEST
+}
+
+// A possession-based link to one password. SHARE lets an anonymous holder
+// view it a limited number of times; REQUEST lets an anonymous holder write
+// the fields staff asked for (it never returns a stored value). Only the
+// SHA-256 hash of the token is stored; the token is shown once, at creation.
+// `fields` is checked by a CHECK constraint (migration 0100) and by Zod.
+model PasswordShareLink {
+  id          String                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId   String                @map("company_id") @db.Uuid
+  passwordId  String                @map("password_id") @db.Uuid
+  kind        PasswordShareLinkKind
+  tokenHash   String                @unique @map("token_hash")
+  fields      String[]              @default([])
+  message     String?
+  maxViews    Int                   @default(1) @map("max_views")
+  viewCount   Int                   @default(0) @map("view_count")
+  expiresAt   DateTime              @map("expires_at")
+  createdById String                @map("created_by_id") @db.Uuid
+  createdAt   DateTime              @default(now()) @map("created_at")
+  revokedAt   DateTime?             @map("revoked_at")
+  revokedById String?               @map("revoked_by_id") @db.Uuid
+  consumedAt  DateTime?             @map("consumed_at")
+
+  company  Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  password Password @relation(fields: [passwordId], references: [id], onDelete: Cascade)
+  creator  User     @relation("PasswordShareLinkCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  revoker  User?    @relation("PasswordShareLinkRevoker", fields: [revokedById], references: [id], onDelete: SetNull)
+
+  @@index([companyId, passwordId], map: "password_share_links_company_password_idx")
+  @@index([expiresAt], map: "password_share_links_expires_idx")
+  @@map("password_share_links")
 }
 
 // Phase 10: per-company folder tree for Passwords. Separate from the
