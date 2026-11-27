@@ -53,6 +53,10 @@ All notable changes to Weavestream are documented here. The format follows [Keep
 - Migrations `0096_sso_identities`, `0097_sso_settings` and `0098_asset_versions` apply automatically. They only add tables and columns, and nothing changes at deploy: single sign-on stays off until you configure it, and asset history starts on each asset's next edit.
 - On the first integration sync after upgrading, assets whose title differs from their layout's primary field are renamed once, and each rename adds a version entry.
 
+### Security
+
+- **Next.js is updated to 16.4.6.** This fixes seven advisories published for 16.4.3: GHSA-pc58-hwjq-p385, GHSA-7qx7-33qx-rqx2, GHSA-f3mh-rxg3-f5g2, GHSA-rhh4-g77r-r9qj, GHSA-vvgp-ww4w-46vf, GHSA-vc7v-qv4w-wrv8 and GHSA-mfr8-8qww-v76h. Two can apply to a self-hosted install: the `/api` proxy forwards upstream responses (GHSA-pc58, response desync behind some HTTP/1.1 proxies), and the image optimizer is used (GHSA-7qx7, SVG accepted while disabled). The other five cover Edge runtime route handlers and `use cache`, which Weavestream does not use.
+
 ## [1.13.2] - 2026-11-16
 
 ### Added
