@@ -26,6 +26,8 @@ CREATE TABLE "password_share_links" (
     "revoked_at"    TIMESTAMP(3),
     "revoked_by_id" UUID,
     "consumed_at"   TIMESTAMP(3),
+    -- The creator gave a reason when the password required one to view.
+    "reason_given"  BOOLEAN                 NOT NULL DEFAULT false,
 
     CONSTRAINT "password_share_links_pkey" PRIMARY KEY ("id"),
     CONSTRAINT "password_share_links_fields_check"

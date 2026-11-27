@@ -48,6 +48,7 @@ export type Row = Record<string, unknown>;
 
 function matches(row: Row, where: Row): boolean {
   return Object.entries(where).every(([key, cond]) => {
+    if (key === 'OR') return (cond as Row[]).some((w) => matches(row, w));
     const value = row[key];
     if (cond === undefined) return true;
     if (cond === null) return value === null || value === undefined;
@@ -59,7 +60,7 @@ function matches(row: Row, where: Row): boolean {
       if ('gt' in c) ok = ok && (value as number) > (c.gt as number);
       if ('lt' in c) ok = ok && (value as number) < (c.lt as number);
       if ('in' in c) ok = ok && (c.in as unknown[]).includes(value);
-      if ('not' in c) ok = ok && value !== c.not;
+      if ('not' in c) ok = ok && (value ?? null) !== c.not;
       return ok;
     }
     return value === cond;

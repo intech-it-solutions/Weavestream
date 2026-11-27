@@ -270,6 +270,44 @@ describe('PasswordSubmissionsService: accept', () => {
     await expect(h.submissionsSvc.accept(REVIEWER, CO_ID, PW_ID, id, META)).resolves.toMatchObject({ ok: true });
   });
 
+  it('is atomic: a failure AFTER the password was updated rolls the write back and leaves the row PENDING', async () => {
+    const h = harness();
+    const id = await submit(h, { password: 'atomic-sentinel' });
+    const before = String(h.passwords[0]!.passwordCiphertext);
+    const real = h.passwordsSvc.update.bind(h.passwordsSvc);
+    const spy = jest.spyOn(h.passwordsSvc, 'update').mockImplementationOnce(async (...args) => {
+      await real(...args);
+      throw new Error('boom after write');
+    });
+    await expect(h.submissionsSvc.accept(REVIEWER, CO_ID, PW_ID, id, META)).rejects.toThrow('boom after write');
+    spy.mockRestore();
+    expect(h.passwords[0]!.passwordCiphertext).toBe(before);
+    expect(h.versions).toHaveLength(0);
+    expect(h.submissions[0]).toMatchObject({ status: 'PENDING', decidedById: null });
+    expect(h.submissions[0]!.passwordCiphertext).not.toBeNull();
+    expect(h.audit.log.mock.calls.some((c) => (c[0] as { action: string }).action === 'password.submission.accepted')).toBe(false);
+  });
+
+  it('applies the write on the claiming transaction (one transaction, not two)', async () => {
+    const h = harness();
+    const id = await submit(h, { password: 'tx-sentinel' });
+    const spy = jest.spyOn(h.passwordsSvc, 'update');
+    await h.submissionsSvc.accept(REVIEWER, CO_ID, PW_ID, id, META);
+    expect(spy.mock.calls[0]![5]).toBeDefined();
+    spy.mockRestore();
+  });
+
+  it('clears the submitter IP when decided (accept and reject)', async () => {
+    const h = harness();
+    const a = await submit(h, { password: 'ip-sentinel-a' });
+    const b = await submit(h, { password: 'ip-sentinel-b' });
+    expect(h.submissions.find((s) => s.id === a)!.submitterIp).toBe(META.ip);
+    await h.submissionsSvc.reject(REVIEWER, CO_ID, PW_ID, b, META);
+    await h.submissionsSvc.accept(REVIEWER, CO_ID, PW_ID, a, META);
+    expect(h.submissions.find((s) => s.id === a)!.submitterIp).toBeNull();
+    expect(h.submissions.find((s) => s.id === b)!.submitterIp).toBeNull();
+  });
+
   it('refuses an archived password and changes nothing', async () => {
     const h = harness();
     const id = await submit(h, { password: 'archived-sentinel' });
@@ -332,5 +370,74 @@ describe('PasswordSubmissionsService: reject', () => {
     h.passwords[0]!.restrictedToUserIds = ['someone-else'];
     await expect(h.submissionsSvc.reject(REVIEWER, CO_ID, PW_ID, id, META)).rejects.toBeInstanceOf(ForbiddenException);
     expect(h.submissions[0]?.status).toBe('PENDING');
+  });
+});
+
+describe('PasswordSubmissionsService: invariant, no decided row keeps ciphertext', () => {
+  const CIPHER_COLS = [
+    'passwordCiphertext',
+    'usernameCiphertext',
+    'urlCiphertext',
+    'notesCiphertext',
+    'totpSecretCiphertext',
+  ];
+  const assertInvariant = (h: Harness) => {
+    for (const s of h.submissions) {
+      if (s.status === 'PENDING') continue;
+      for (const col of CIPHER_COLS) expect([s.id, col, s[col]]).toEqual([s.id, col, null]);
+      expect([s.id, s.submitterIp]).toEqual([s.id, null]);
+    }
+  };
+  const everything = { password: 'inv-sentinel', username: 'u@acme.test', url: 'https://x.test', notes: 'n', totp: { secret: TOTP_SECRET } };
+
+  it('after accept, reject and supersede', async () => {
+    const h = harness();
+    const older = await submit(h, everything);
+    const toReject = await submit(h, everything);
+    const toAccept = await submit(h, everything);
+    const at = (id: string, ms: number) => {
+      h.submissions.find((s) => s.id === id)!.submittedAt = new Date(Date.now() - ms);
+    };
+    at(older, 3000);
+    at(toReject, 2500);
+    at(toAccept, 2000);
+    await h.submissionsSvc.reject(REVIEWER, CO_ID, PW_ID, toReject, META);
+    await h.submissionsSvc.accept(REVIEWER, CO_ID, PW_ID, toAccept, META);
+    expect(h.submissions.map((s) => s.status).sort()).toEqual(['ACCEPTED', 'REJECTED', 'SUPERSEDED']);
+    assertInvariant(h);
+  });
+
+  it('after failure paths: update throws, throws after writing, archived, not-readable', async () => {
+    const h = harness();
+    const id = await submit(h, everything);
+    const real = h.passwordsSvc.update.bind(h.passwordsSvc);
+    jest.spyOn(h.passwordsSvc, 'update').mockRejectedValueOnce(new ConflictException('changed'));
+    await expect(h.submissionsSvc.accept(REVIEWER, CO_ID, PW_ID, id, META)).rejects.toBeInstanceOf(ConflictException);
+    assertInvariant(h);
+    jest.spyOn(h.passwordsSvc, 'update').mockImplementationOnce(async (...a) => {
+      await real(...a);
+      throw new Error('boom');
+    });
+    await expect(h.submissionsSvc.accept(REVIEWER, CO_ID, PW_ID, id, META)).rejects.toThrow('boom');
+    assertInvariant(h);
+    // A failed accept leaves it PENDING (still decidable), never ACCEPTED-with-values.
+    expect(h.submissions[0]!.status).toBe('PENDING');
+    h.passwords[0]!.archivedAt = new Date();
+    await expect(h.submissionsSvc.accept(REVIEWER, CO_ID, PW_ID, id, META)).rejects.toBeInstanceOf(BadRequestException);
+    h.passwords[0]!.archivedAt = null;
+    h.passwords[0]!.restrictedToUserIds = ['someone-else'];
+    await expect(h.submissionsSvc.reject(REVIEWER, CO_ID, PW_ID, id, META)).rejects.toBeInstanceOf(ForbiddenException);
+    assertInvariant(h);
+    expect(h.submissions[0]!.status).toBe('PENDING');
+  });
+
+  it('the staff list sweeps a leaky decided row (best-effort retention)', async () => {
+    const h = harness();
+    h.submissions.push({
+      id: 'legacy', companyId: CO_ID, passwordId: PW_ID, status: 'ACCEPTED', submittedAt: new Date(),
+      passwordCiphertext: 'ENC(legacy-sentinel)', submitterIp: '198.51.100.7',
+    });
+    await h.submissionsSvc.list(REVIEWER, CO_ID, PW_ID);
+    assertInvariant(h);
   });
 });

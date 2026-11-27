@@ -134,6 +134,23 @@ describe('ShareView', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Reveal password' }));
     });
     expect(screen.getByText(/now used up/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/Keep this page open while you copy what you need\. If you reload or close it, ask the sender for a new link\./),
+    ).toBeInTheDocument();
+  });
+
+  it('never tells the visitor a reload would reveal again (the fragment is gone after the first read)', async () => {
+    route();
+    await open();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Reveal password' }));
+    });
+    expect(screen.getByText(/1 more time\./)).toBeInTheDocument();
+    expect(
+      screen.getByText(/Keep this page open while you copy what you need\. If you reload or close it, ask the sender for a new link\./),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/uses one/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/reloading will not show it again/i)).not.toBeInTheDocument();
   });
 
   it('shows the single unavailable state when the lookup is a 404', async () => {

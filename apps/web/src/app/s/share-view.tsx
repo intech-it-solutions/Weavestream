@@ -18,6 +18,14 @@ import { Btn, Icon } from '../../components/ui';
 
 type ShareMeta = Extract<PublicPasswordLinkMeta, { kind: 'share' }>;
 
+/**
+ * The token lives only in the URL fragment, which this page clears once it has
+ * read it, so a reload or a closed tab cannot reveal again whatever views are
+ * left. Say so, rather than implying a reload would work.
+ */
+const KEEP_OPEN_NOTICE =
+  'Keep this page open while you copy what you need. If you reload or close it, ask the sender for a new link.';
+
 const LABELS = {
   username: 'Username',
   password: 'Password',
@@ -105,7 +113,7 @@ function TotpRow({ totp }: { totp: NonNullable<PublicPasswordLinkReveal['totp']>
         <div role="status" style={{ fontSize: 12, color: remaining > 0 ? 'var(--muted)' : 'var(--danger)' }}>
           {remaining > 0
             ? `Code valid for ${remaining}s`
-            : 'This code has expired. Reloading the page will use another view, if any are left.'}
+            : 'This code has expired. Ask the sender for a new link if you still need it.'}
         </div>
       }
     />
@@ -268,8 +276,8 @@ export function ShareView() {
             )}
             <p style={{ margin: 0, fontSize: 12.5, color: 'var(--muted)', lineHeight: 1.5 }}>
               {revealed.viewsLeft === 0
-                ? 'This link is now used up. Copy what you need before you leave this page: reloading will not show it again.'
-                : `This link can be opened ${revealed.viewsLeft} more ${revealed.viewsLeft === 1 ? 'time' : 'times'}. Reloading this page and revealing again uses one.`}
+                ? `This link is now used up. ${KEEP_OPEN_NOTICE}`
+                : `This link can be opened ${revealed.viewsLeft} more ${revealed.viewsLeft === 1 ? 'time' : 'times'}. ${KEEP_OPEN_NOTICE}`}
             </p>
           </>
         )}

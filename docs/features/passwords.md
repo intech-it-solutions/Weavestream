@@ -178,7 +178,7 @@ Two optional features let a credential cross the vault boundary without giving t
 
 Creates a link to one credential. The recipient opens it, presses **Reveal**, and sees the password plus any extra fields you chose (username, URL, TOTP, notes).
 
-- Needs **password.reveal** and access to the credential. If the credential requires a reason to view, you must give one, and it is stored in the audit row.
+- Needs **password.reveal** and access to the credential. If the credential requires a reason to view, you must give one, and it is stored in the audit row. A link made with a reason keeps working; a link made without one stops working if the credential later starts requiring a reason.
 - Expires in 1 hour to 30 days (default 24 hours). Allows 1 to 10 views (default 1). A view is used only when the recipient presses **Reveal**.
 - TOTP is shown as the current code with a countdown, never as the secret.
 - You can add a plain-text message of up to 500 characters.
@@ -190,7 +190,7 @@ Creates a link that lets a customer **fill in** blank fields on a credential you
 - Needs **password.write**.
 - The customer does not sign in and sees nothing that is stored, not even the credential's name. They see your message and a form with only the requested fields.
 - The link works once. Submitting does **not** change the credential: the details wait in a review queue and the creator is emailed when SMTP is configured.
-- On the credential's page a **Customer submitted new details** banner appears. **Review** shows which fields were sent; **Reveal values** (audited, needs reveal permission) shows them. **Accept** saves them through a normal edit in your name, so the change appears in [Version History](#version-history); **Reject** deletes them. If the credential was edited after the customer sent the details you are warned first.
+- On the credential's page (for staff with **password.write**) a **Customer submitted new details** banner appears. **Review** shows which fields were sent; **Reveal values** (audited, needs reveal permission) shows them. **Accept** saves them through a normal edit in your name, so the change appears in [Version History](#version-history); **Reject** deletes them. Accepting is all-or-nothing: if saving fails, the details stay in the queue. Once decided, the stored values and the sender's IP address are cleared. If the credential was edited after the customer sent the details you are warned first.
 - Expires in 1 hour to 30 days (default 72 hours).
 
 ### Managing links

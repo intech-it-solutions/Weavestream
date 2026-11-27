@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import type {
   ArticleEditorMode,
   McpClientPolicy,
@@ -16,6 +16,7 @@ import {
   passwordGeneratorDefaultsSchema,
 } from '@weavestream/shared';
 import type { GlobalPasswordPolicy } from '../passwords/password-access-policy.js';
+import { pruneStalePasswordLinks } from '../passwords/password-link-retention.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { AuditLogService } from '../audit/audit.service.js';
 import { AUDIT_ACTIONS } from '../audit/audit-actions.js';
@@ -48,6 +49,7 @@ const SINGLETON_ID = 'singleton';
 
 @Injectable()
 export class SettingsService {
+  private readonly logger = new Logger(SettingsService.name);
   // In-process cache. `GET /settings` runs on every authenticated page
   // load, but the row is only edited from one admin form. 5s is short
   // enough to avoid stale UI after a PATCH, long enough to shave the
@@ -213,13 +215,16 @@ export class SettingsService {
     enabled: boolean,
     meta: { ip: string; userAgent: string },
   ): Promise<SystemSettingsDTO> {
-    return this.setAccessSwitch(
+    const dto = await this.setAccessSwitch(
       'passwordShareLinksEnabled',
       AUDIT_ACTIONS.settings.passwordShareLinksToggle,
       actor,
       enabled,
       meta,
     );
+    // Retention backstop, instance-wide and best effort (never throws).
+    void pruneStalePasswordLinks(this.prisma, this.logger);
+    return dto;
   }
 
   /**

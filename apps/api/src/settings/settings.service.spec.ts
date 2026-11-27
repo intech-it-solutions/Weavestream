@@ -366,6 +366,46 @@ describe('SettingsService password share link switch', () => {
     await expect(svc.passwordShareLinksEnabled()).resolves.toBe(true);
   });
 
+  it.each([true, false])('runs the link retention prune (all companies) when toggled to %s', async (enabled) => {
+    const prisma = {
+      ...makePrisma(),
+      passwordShareLink: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
+      passwordLinkSubmission: {
+        deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
+        updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+      },
+    };
+    prisma.systemSetting.findUnique.mockResolvedValue(baseRow());
+    prisma.systemSetting.findUniqueOrThrow.mockResolvedValue({ passwordShareLinksEnabled: !enabled });
+    prisma.systemSetting.update.mockResolvedValue(baseRow({ passwordShareLinksEnabled: enabled }));
+    const svc = new SettingsService(prisma as never, makeAudit() as never);
+
+    await svc.setPasswordShareLinksEnabled(ACTOR, enabled, META);
+    await new Promise((r) => setImmediate(r));
+
+    // Instance-wide: no companyId in any where clause.
+    expect(prisma.passwordShareLink.deleteMany).toHaveBeenCalledTimes(1);
+    expect(prisma.passwordShareLink.deleteMany.mock.calls[0][0].where).not.toHaveProperty('companyId');
+    expect(prisma.passwordLinkSubmission.deleteMany).toHaveBeenCalledTimes(1);
+    expect(prisma.passwordLinkSubmission.updateMany).toHaveBeenCalledTimes(1);
+  });
+
+  it('a prune failure never fails the toggle', async () => {
+    const prisma = {
+      ...makePrisma(),
+      passwordShareLink: { deleteMany: jest.fn().mockRejectedValue(new Error('db hiccup')) },
+      passwordLinkSubmission: { deleteMany: jest.fn(), updateMany: jest.fn() },
+    };
+    prisma.systemSetting.findUnique.mockResolvedValue(baseRow());
+    prisma.systemSetting.findUniqueOrThrow.mockResolvedValue({ passwordShareLinksEnabled: false });
+    prisma.systemSetting.update.mockResolvedValue(baseRow({ passwordShareLinksEnabled: true }));
+    const svc = new SettingsService(prisma as never, makeAudit() as never);
+    await expect(svc.setPasswordShareLinksEnabled(ACTOR, true, META)).resolves.toMatchObject({
+      passwordShareLinksEnabled: true,
+    });
+    await new Promise((r) => setImmediate(r));
+  });
+
   it('fails as a whole when the audit write fails', async () => {
     const prisma = makePrisma();
     prisma.systemSetting.findUnique.mockResolvedValue(baseRow({ passwordShareLinksEnabled: true }));

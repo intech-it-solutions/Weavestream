@@ -117,3 +117,53 @@ describe('ProblemExceptionFilter: share/request link tokens never reach a log or
     expect(body?.instance).toContain('/api/v1/public/password-links/');
   });
 });
+
+describe('ProblemExceptionFilter: tokens in free-text members (detail, title, message)', () => {
+  const FAKE_TOKEN = 'FAKE-TOKEN-do-not-use-0123456789abcdefghijklmnopq';
+
+  function run(exception: unknown, originalUrl: string) {
+    let body: Record<string, unknown> | undefined;
+    const res = {
+      status: jest.fn(),
+      setHeader: jest.fn(),
+      json: (payload: Record<string, unknown>) => {
+        body = payload;
+      },
+    };
+    const req = { originalUrl, method: 'GET', id: 'req-3' };
+    const host = { switchToHttp: () => ({ getResponse: () => res, getRequest: () => req }) } as never;
+    const logger = { error: jest.fn(), warn: jest.fn() };
+    new ProblemExceptionFilter(logger as never).catch(exception, host);
+    return { body: body as Record<string, unknown>, logs: JSON.stringify([logger.error.mock.calls, logger.warn.mock.calls]) };
+  }
+
+  it("redacts Nest's unmatched-route message (the real leak) in the body and the log", () => {
+    const url = `/api/v1/public/password-links/${FAKE_TOKEN}`;
+    // This is exactly what Nest raises for a route that does not exist.
+    const { body, logs } = run(new NotFoundException(`Cannot GET ${url}`), url);
+    expect(body.status).toBe(404);
+    expect(JSON.stringify(body)).not.toContain(FAKE_TOKEN);
+    expect(logs).not.toContain(FAKE_TOKEN);
+    expect(body.detail).toBe('Cannot GET /api/v1/public/password-links/[redacted]');
+    expect(body.instance).toBe('/api/v1/public/password-links/[redacted]');
+  });
+
+  it('redacts an array-valued message, a quoted path and string extension members', () => {
+    const url = `/api/v1/public/password-links/${FAKE_TOKEN}/nope`;
+    const { body, logs } = run(
+      new NotFoundException({
+        message: [`Cannot POST ${url}`, `see "${url}".`],
+        title: `bad ${url}`,
+        hint: url,
+      }),
+      url,
+    );
+    expect(JSON.stringify(body)).not.toContain(FAKE_TOKEN);
+    expect(logs).not.toContain(FAKE_TOKEN);
+  });
+
+  it('leaves messages that are not about public-link paths untouched', () => {
+    const { body } = run(new NotFoundException('Cannot GET /api/v1/companies/abc'), '/api/v1/companies/abc');
+    expect(body.detail).toBe('Cannot GET /api/v1/companies/abc');
+  });
+});

@@ -156,9 +156,11 @@ export class PublicPasswordLinksController {
 export class PasswordSubmissionsController {
   constructor(private readonly submissions: PasswordSubmissionsService) {}
 
+  // password.write, like the request links this queue belongs to: staff who
+  // cannot make a request link have no reason to see what came back.
   @Get()
   @InteractiveOnly()
-  @RequirePermission('password.read', { companyIdFrom: 'params.companyId' })
+  @RequirePermission('password.write', { companyIdFrom: 'params.companyId' })
   async list(
     @CurrentUser() actor: AuthedUser,
     @Param('companyId', new ParseUUIDPipe()) companyId: string,

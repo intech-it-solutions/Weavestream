@@ -534,6 +534,39 @@ describe('PasswordLinksService: creator authority is re-checked on every use (M1
     });
   });
 
+  it('records on the link that a reason was given at creation', async () => {
+    const h = harness({ password: { requireReasonToView: true } });
+    await h.svc.create(OPERATOR, CO_ID, PW_ID, shareInput({ reason: 'Customer onboarding' }), META);
+    expect(h.links[0]?.reasonGiven).toBe(true);
+    const plain = harness();
+    await plain.svc.create(OPERATOR, CO_ID, PW_ID, shareInput(), META);
+    expect(plain.links[0]?.reasonGiven).toBe(false);
+  });
+
+  it('a share link made WITH a reason on a requireReasonToView password is alive and reveals', async () => {
+    const h = harness({ password: { requireReasonToView: true } });
+    const { url } = await h.svc.create(OPERATOR, CO_ID, PW_ID, shareInput({ reason: 'Customer onboarding' }), META);
+    const token = tokenOf(url);
+    await expect(h.svc.publicMeta(token)).resolves.toMatchObject({ kind: 'share' });
+    await expect(h.svc.publicReveal(token, META)).resolves.toMatchObject({ password: 'sentinel-pass-1' });
+  });
+
+  it('a share link made WITH a reason is still dead if the creator lost authority', async () => {
+    const h = harness({ password: { requireReasonToView: true } });
+    const { url } = await h.svc.create(OPERATOR, CO_ID, PW_ID, shareInput({ reason: 'Customer onboarding' }), META);
+    h.denied.add('password.reveal');
+    await expectUnavailable(h.svc.publicMeta(tokenOf(url)));
+  });
+
+  it('a share link made WITHOUT a reason dies when the password later requires one', async () => {
+    const h = harness();
+    const { url } = await h.svc.create(OPERATOR, CO_ID, PW_ID, shareInput(), META);
+    h.passwords[0]!.requireReasonToView = true;
+    await expectUnavailable(h.svc.publicMeta(tokenOf(url)));
+    await expectUnavailable(h.svc.publicReveal(tokenOf(url), META));
+    expect(h.links[0]?.viewCount).toBe(0);
+  });
+
   it('checks the kind-specific permission for the creator', async () => {
     const h = harness();
     const share = await h.svc.create(OPERATOR, CO_ID, PW_ID, shareInput(), META);
@@ -777,5 +810,28 @@ describe('PasswordLinksService: housekeeping', () => {
     expect(h.links.map((l) => l.id)).not.toContain('old-link');
     expect(h.links.map((l) => l.id)).toContain('recent-link');
     expect(h.submissions.map((s) => s.id)).toEqual(['new-sub']);
+  });
+
+  it('the sweep nulls ciphertext and submitter IP on any non-PENDING row, and leaves PENDING ones', async () => {
+    const h = harness();
+    const base = { companyId: CO_ID, passwordId: PW_ID, submittedAt: new Date() };
+    h.submissions.push(
+      { ...base, id: 'leaky-rejected', status: 'REJECTED', passwordCiphertext: 'ENC(x)', submitterIp: '198.51.100.1' },
+      { ...base, id: 'leaky-accepted', status: 'ACCEPTED', notesCiphertext: 'ENC(x)', submitterIp: '198.51.100.2' },
+      { ...base, id: 'leaky-superseded', status: 'SUPERSEDED', totpSecretCiphertext: 'ENC(x)', submitterIp: null },
+      { ...base, id: 'pending', status: 'PENDING', passwordCiphertext: 'ENC(keep)', submitterIp: '198.51.100.3' },
+    );
+    await h.svc.create(OPERATOR, CO_ID, PW_ID, shareInput(), META);
+    await new Promise((r) => setImmediate(r));
+    const byId = (id: string) => h.submissions.find((s) => s.id === id)!;
+    for (const id of ['leaky-rejected', 'leaky-accepted', 'leaky-superseded']) {
+      expect(byId(id)).toMatchObject({
+        passwordCiphertext: null,
+        notesCiphertext: null,
+        totpSecretCiphertext: null,
+        submitterIp: null,
+      });
+    }
+    expect(byId('pending')).toMatchObject({ passwordCiphertext: 'ENC(keep)', submitterIp: '198.51.100.3' });
   });
 });

@@ -43,6 +43,30 @@ const STATUS_TITLES: Record<number, string> = {
   500: 'Internal Server Error',
 };
 
+/**
+ * Redacts every `/public/password-links/<x>` path occurrence inside free
+ * text. The redactor works on one path, so it is applied to each
+ * whitespace-delimited word that contains the prefix.
+ */
+function redactText<T extends string | undefined>(text: T): T {
+  if (typeof text !== 'string' || !/password-links/i.test(text)) return text;
+  return text.replace(/\S*password-links\S*/gi, (word) => {
+    // Keep surrounding punctuation (quotes, brackets) out of the path.
+    const m = /^([^/%]*?)((?:\/|%2f).*?)([)\]}"'.,;:]*)$/i.exec(word);
+    if (!m) return redactPublicLinkPath(word);
+    return `${m[1] ?? ''}${redactPublicLinkPath(m[2] ?? '')}${m[3] ?? ''}`;
+  }) as T;
+}
+
+/** String members (`title`, `message`, ...) of the extension payload, redacted. */
+function redactExtensions(ext: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(ext)) {
+    out[k] = typeof v === 'string' ? redactText(v) : v;
+  }
+  return out;
+}
+
 @Catch()
 export class ProblemExceptionFilter implements ExceptionFilter {
   constructor(private readonly logger: Logger) {}
@@ -88,6 +112,13 @@ export class ProblemExceptionFilter implements ExceptionFilter {
     // share/request link token, should one reach a path.
     const path = pathOnly(redactPublicLinkPath(req.originalUrl));
 
+    // Nest's own 404 for an unmatched route reads "Cannot GET <path>", and a
+    // service may quote a path in a message: run every free-text member
+    // through the same path redactor as `instance`, so a link token that
+    // reached a path cannot come back in the body or the log.
+    detail = redactText(detail);
+    extensions = redactExtensions(extensions);
+
     // For client-sensitive statuses, avoid leaking server internals.
     if (status === 500) {
       detail = undefined;
@@ -112,7 +143,7 @@ export class ProblemExceptionFilter implements ExceptionFilter {
 
     const body: ProblemDetail = {
       type: `https://weavestream.app/problems/${status}`,
-      title: STATUS_TITLES[status] ?? 'Error',
+      title: redactText(STATUS_TITLES[status] ?? 'Error'),
       status,
       ...(detail ? { detail } : {}),
       instance: path,

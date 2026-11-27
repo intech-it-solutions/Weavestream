@@ -13,6 +13,7 @@ import {
   resolveClientIpFromXff,
 } from './lib/client-ip';
 import { buildCsp } from './lib/csp';
+import { isPasswordLinkPath } from './lib/password-link-paths';
 import { getActiveIpRules } from './lib/ip-rules-cache';
 import { reportIpBlock } from './lib/ip-block-report';
 import {
@@ -129,8 +130,12 @@ export async function proxy(req: NextRequest, event: NextFetchEvent) {
   res.headers.set('Content-Security-Policy', csp);
   res.headers.set('X-Content-Type-Options', 'nosniff');
   // Share (/s) and request (/r) link pages carry a bearer token in the URL
-  // fragment. `no-referrer` keeps the page URL out of the Referer header of
-  // anything they load, and `no-store` keeps the page out of shared caches.
+  // fragment, and the public link API (`/api/v1/public/password-links/*`)
+  // carries it in request bodies and answers with the secret itself.
+  // `no-referrer` keeps the page URL out of the Referer header of anything
+  // they load, and `no-store` keeps both out of shared caches. This runs for
+  // API responses too, so the web tier's default policy (which would
+  // otherwise overwrite the API's own headers) must not apply to them.
   const isLinkPage = isPasswordLinkPath(req.nextUrl.pathname);
   if (isLinkPage) res.headers.set('Cache-Control', 'no-store');
   res.headers.set(
@@ -168,16 +173,6 @@ export async function proxy(req: NextRequest, event: NextFetchEvent) {
   }
 
   return res;
-}
-
-/** Exact-or-slash match, like `isMobileAppPath`: `/s` and `/r`, never `/settings`. */
-function isPasswordLinkPath(pathname: string): boolean {
-  return (
-    pathname === '/s' ||
-    pathname === '/r' ||
-    pathname.startsWith('/s/') ||
-    pathname.startsWith('/r/')
-  );
 }
 
 const LAST_COMPANY_COOKIE = 'ws_last_company';

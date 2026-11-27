@@ -36,12 +36,10 @@ import { PasswordsService, type AuditMeta } from './passwords.service.js';
 import { PasswordSubmissionsService } from './password-submissions.service.js';
 import { canReadPassword, resolvePasswordAccessScope } from './password-access-policy.js';
 import { linkUnavailable } from './password-link-errors.js';
+import { pruneStalePasswordLinks } from './password-link-retention.js';
 
 const TOKEN_BYTES = 32;
 const HOUR_MS = 60 * 60 * 1000;
-const DAY_MS = 24 * HOUR_MS;
-/** Dead links are kept this long (for the staff list), then pruned. */
-const STALE_LINK_RETENTION_DAYS = 30;
 
 /** Either the pooled client or an interactive transaction. */
 type Db = Pick<Prisma.TransactionClient, 'passwordShareLink'>;
@@ -141,6 +139,7 @@ export class PasswordLinksService {
         maxViews,
         expiresAt,
         createdById: actor.id,
+        reasonGiven: reason !== null,
       },
       include: { creator: { select: { id: true, name: true } } },
     });
@@ -176,24 +175,8 @@ export class PasswordLinksService {
     };
   }
 
-  /**
-   * Housekeeping with no scheduler to hang it on: when someone makes a link,
-   * drop this company's links that expired more than 30 days ago and any
-   * submission nobody reviewed in that time (its values go with it). Best
-   * effort: a failure is logged without content and never reaches the caller.
-   */
   private async pruneStale(companyId: string): Promise<void> {
-    try {
-      const cutoff = new Date(Date.now() - STALE_LINK_RETENTION_DAYS * DAY_MS);
-      await this.prisma.passwordShareLink.deleteMany({
-        where: { companyId, expiresAt: { lt: cutoff } },
-      });
-      await this.prisma.passwordLinkSubmission.deleteMany({
-        where: { companyId, status: 'PENDING', submittedAt: { lt: cutoff } },
-      });
-    } catch (err) {
-      this.logger.warn(`Could not prune stale password links: ${(err as Error).name}`);
-    }
+    await pruneStalePasswordLinks(this.prisma, this.logger, companyId);
   }
 
   async list(
@@ -465,12 +448,13 @@ export class PasswordLinksService {
    * staff member who holds `password.reveal` (share) or `password.write`
    * (request) for the company, and must still be able to read this password
    * (its allow-list, their membership and any contractor expiry). A share
-   * link on a password that has since become `requireReasonToView` is dead:
-   * the reason was given for a different policy.
+   * link on a password that has since become `requireReasonToView` is dead
+   * unless the creator gave a reason when making it.
    */
   private async creatorMayServe(link: {
     kind: DbKind;
     companyId: string;
+    reasonGiven: boolean;
     creator: {
       id: string;
       isActive: boolean;
@@ -482,7 +466,9 @@ export class PasswordLinksService {
   }): Promise<boolean> {
     const { creator, password } = link;
     if (!creator.isActive || creator.role === 'CLIENT_USER') return false;
-    if (link.kind === 'SHARE' && password.requireReasonToView) return false;
+    // A reason given at creation satisfies the policy it was made under. Dead
+    // only when the password requires one NOW and this link was made without.
+    if (link.kind === 'SHARE' && password.requireReasonToView && !link.reasonGiven) return false;
 
     const principal = {
       id: creator.id,

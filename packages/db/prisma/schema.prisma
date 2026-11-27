@@ -1576,6 +1576,9 @@ model PasswordShareLink {
   revokedAt   DateTime?             @map("revoked_at")
   revokedById String?               @map("revoked_by_id") @db.Uuid
   consumedAt  DateTime?             @map("consumed_at")
+  // True when the creator gave a reason at creation (a SHARE link on a password
+  // that required one). Lets a link survive only the policy it was made under.
+  reasonGiven Boolean               @default(false) @map("reason_given")
 
   company  Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
   password Password @relation(fields: [passwordId], references: [id], onDelete: Cascade)

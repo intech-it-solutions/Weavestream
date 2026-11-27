@@ -451,8 +451,12 @@ export class PasswordsService {
     id: string,
     input: UpdatePasswordInput,
     meta: AuditMeta,
+    tx?: Prisma.TransactionClient,
   ): Promise<SerializedPasswordDetail> {
-    return (await this.applyUpdate(actor, companyId, id, input, meta)).detail;
+    // `tx` lets a caller make this write part of a larger transaction (the
+    // review queue's accept). Every check above the write is unchanged; only
+    // the write joins the caller's transaction instead of opening its own.
+    return (await this.applyUpdate(actor, companyId, id, input, meta, { tx })).detail;
   }
 
   /**
@@ -465,7 +469,7 @@ export class PasswordsService {
     id: string,
     input: UpdatePasswordInput,
     meta: AuditMeta,
-    opts: { passwordNeedsSecretAccess?: boolean } = {},
+    opts: { passwordNeedsSecretAccess?: boolean; tx?: Prisma.TransactionClient } = {},
   ): Promise<{ detail: SerializedPasswordDetail; changedFields: VersionedField[] }> {
     const existing = await this.loadForRead(actor, companyId, id);
     if (existing.archivedAt) {
@@ -693,7 +697,7 @@ export class PasswordsService {
       return { detail: await this.getDetail(actor, companyId, id), changedFields };
     }
 
-    const updated = await this.prisma.$transaction(async (tx) => {
+    const writeUpdate = async (tx: Prisma.TransactionClient) => {
       // Every decision above (what changed, what was skipped, the strength
       // context, the reveal gate) rests on the row read at the start. Write
       // only if that row is still current, so a concurrent edit is never
@@ -735,7 +739,8 @@ export class PasswordsService {
         });
       }
       return fresh;
-    });
+    };
+    const updated = opts.tx ? await writeUpdate(opts.tx) : await this.prisma.$transaction(writeUpdate);
 
     await this.audit.log({
       actorId: actor.id,

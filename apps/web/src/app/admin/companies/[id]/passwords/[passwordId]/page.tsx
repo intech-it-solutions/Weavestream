@@ -98,16 +98,18 @@ export default async function PasswordDetailPage({
   const password = passwordResult.data;
   if (!password) notFound();
 
+  const manage = canWriteCompany(me, company.id);
   const [versions, links, submissions, linkedAsset] = await Promise.all([
     listPasswordVersions(companyId, passwordId),
     listPasswordLinks(companyId, passwordId),
-    listPasswordSubmissions(companyId, passwordId),
+    // The review queue needs `password.write` (like the request links it
+    // belongs to); skip the call for read-only staff instead of 403ing.
+    manage ? listPasswordSubmissions(companyId, passwordId) : Promise.resolve([]),
     password.assetId
       ? getAsset(companyId, password.assetId)
       : Promise.resolve(null),
   ]);
 
-  const manage = canWriteCompany(me, company.id);
   // `password.reveal`: gates the share action and revealing a submission.
   const reveal = canRevealCompanyPasswords(me, company.id);
   const manageInternalAccess = manage && hasCapability(me, 'MEMBERSHIP_MANAGE');

@@ -118,7 +118,7 @@ describe('PasswordSubmissionsController (staff review queue)', () => {
   });
 
   it.each([
-    ['list', 'password.read'],
+    ['list', 'password.write'],
     ['reveal', 'password.reveal'],
     ['accept', 'password.write'],
     ['reject', 'password.write'],

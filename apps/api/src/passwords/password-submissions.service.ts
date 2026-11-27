@@ -2,6 +2,7 @@ import {
   BadRequestException,
   ConflictException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import type { Prisma, PasswordLinkSubmission } from '@prisma/client';
@@ -26,19 +27,11 @@ import {
 } from '../crypto/secret-encryption.service.js';
 import type { AuthedUser } from '../common/current-user.decorator.js';
 import { PasswordsService, type AuditMeta } from './passwords.service.js';
+import { SUBMISSION_DECIDED_CLEARED, pruneStalePasswordLinks } from './password-link-retention.js';
 
 type SubmissionWithDecider = PasswordLinkSubmission & {
   decider: { id: string; name: string } | null;
 };
-
-/** Every ciphertext column, set to null when a submission is decided. */
-const WIPED = {
-  passwordCiphertext: null,
-  usernameCiphertext: null,
-  urlCiphertext: null,
-  notesCiphertext: null,
-  totpSecretCiphertext: null,
-} as const;
 
 /** The link row fields a submission needs. */
 export interface SubmissionLinkTarget {
@@ -59,6 +52,8 @@ export interface SubmissionLinkTarget {
  */
 @Injectable()
 export class PasswordSubmissionsService {
+  private readonly logger = new Logger(PasswordSubmissionsService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditLogService,
@@ -133,6 +128,8 @@ export class PasswordSubmissionsService {
     passwordId: string,
   ): Promise<PasswordSubmissionListResponse> {
     const target = await this.passwords.loadForShareLink(actor, companyId, passwordId);
+    // Cheap, best-effort retention: keeps the queue free of stale rows.
+    await pruneStalePasswordLinks(this.prisma, this.logger, companyId);
     const rows = await this.prisma.passwordLinkSubmission.findMany({
       where: { companyId, passwordId },
       include: { decider: { select: { id: true, name: true } } },
@@ -217,49 +214,40 @@ export class PasswordSubmissionsService {
     const changedSince = target.updatedAt.getTime() > row.submittedAt.getTime();
     const input = this.toUpdateInput(row);
 
-    // Claim first, so two staff accepting at once cannot both write. The
-    // ciphertexts stay until the write succeeds, so a failure can be undone.
+    // Claim, apply and wipe in ONE transaction. Two staff accepting at once
+    // cannot both write (the claim is conditional on PENDING and holds the row
+    // lock), a failed update rolls the claim back so the submission stays
+    // PENDING with its values, and a committed accept never leaves ciphertext
+    // behind. `row` was decrypted above, so the wipe can happen in the claim.
     const now = new Date();
-    const claimed = await this.prisma.passwordLinkSubmission.updateMany({
-      where: { id: row.id, companyId, passwordId, status: 'PENDING' },
-      data: { status: 'ACCEPTED', decidedById: actor.id, decidedAt: now },
-    });
-    if (claimed.count === 0) throw this.notPending();
-
-    try {
-      await this.passwords.update(actor, companyId, passwordId, input, meta);
-    } catch (err) {
-      // Nothing was written: put it back in the queue for another try.
-      await this.prisma.passwordLinkSubmission.updateMany({
-        where: { id: row.id, companyId, status: 'ACCEPTED', decidedById: actor.id },
-        data: { status: 'PENDING', decidedById: null, decidedAt: null },
+    const supersededIds = await this.prisma.$transaction(async (tx) => {
+      const claimed = await tx.passwordLinkSubmission.updateMany({
+        where: { id: row.id, companyId, passwordId, status: 'PENDING' },
+        data: { status: 'ACCEPTED', decidedById: actor.id, decidedAt: now, ...SUBMISSION_DECIDED_CLEARED },
       });
-      throw err;
-    }
+      if (claimed.count === 0) throw this.notPending();
 
-    // Older PENDING submissions for this password are now stale.
-    const stale = await this.prisma.passwordLinkSubmission.findMany({
-      where: {
-        companyId,
-        passwordId,
-        status: 'PENDING',
-        id: { not: row.id },
-        submittedAt: { lt: row.submittedAt },
-      },
-      select: { id: true },
-    });
-    const supersededIds = stale.map((s) => s.id);
-    await this.prisma.$transaction(async (tx) => {
-      await tx.passwordLinkSubmission.updateMany({
-        where: { id: row.id, companyId },
-        data: { ...WIPED },
+      await this.passwords.update(actor, companyId, passwordId, input, meta, tx);
+
+      // Older PENDING submissions for this password are now stale.
+      const stale = await tx.passwordLinkSubmission.findMany({
+        where: {
+          companyId,
+          passwordId,
+          status: 'PENDING',
+          id: { not: row.id },
+          submittedAt: { lt: row.submittedAt },
+        },
+        select: { id: true },
       });
-      if (supersededIds.length > 0) {
+      const ids = stale.map((s) => s.id);
+      if (ids.length > 0) {
         await tx.passwordLinkSubmission.updateMany({
-          where: { id: { in: supersededIds }, companyId, status: 'PENDING' },
-          data: { status: 'SUPERSEDED', decidedById: actor.id, decidedAt: now, ...WIPED },
+          where: { id: { in: ids }, companyId, status: 'PENDING' },
+          data: { status: 'SUPERSEDED', decidedById: actor.id, decidedAt: now, ...SUBMISSION_DECIDED_CLEARED },
         });
       }
+      return ids;
     });
 
     await this.audit.log({
@@ -293,7 +281,7 @@ export class PasswordSubmissionsService {
     const row = await this.loadPending(companyId, passwordId, submissionId);
     const { count } = await this.prisma.passwordLinkSubmission.updateMany({
       where: { id: row.id, companyId, passwordId, status: 'PENDING' },
-      data: { status: 'REJECTED', decidedById: actor.id, decidedAt: new Date(), ...WIPED },
+      data: { status: 'REJECTED', decidedById: actor.id, decidedAt: new Date(), ...SUBMISSION_DECIDED_CLEARED },
     });
     if (count === 0) throw this.notPending();
 
