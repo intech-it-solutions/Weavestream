@@ -39,7 +39,7 @@ const FIELD_LABELS: Record<PasswordRequestField, string> = {
   username: 'Username',
   password: 'Password',
   url: 'URL',
-  totp: 'One-time code (TOTP)',
+  totp: 'One-time code',
   notes: 'Notes',
 };
 
@@ -47,9 +47,13 @@ const SHARE_FIELDS: PasswordShareField[] = ['username', 'url', 'totp', 'notes'];
 const REQUEST_FIELDS: PasswordRequestField[] = ['username', 'password', 'url', 'totp', 'notes'];
 
 const stack = { display: 'flex', flexDirection: 'column', gap: 14 } as const;
+/**
+ * Field pickers: each option is as wide as its label and the row wraps, so a
+ * long label never stretches its neighbours into tall, half-empty cards.
+ */
 const fieldGrid = {
-  display: 'grid',
-  gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))',
+  display: 'flex',
+  flexWrap: 'wrap',
   gap: 8,
 } as const;
 
