@@ -5,12 +5,12 @@ import { useRouter } from 'next/navigation';
 import {
   isSsoErrorCode,
   nextQuery,
-  safeNextPath,
   type SsoConfig,
   type SsoErrorCode,
 } from '@weavestream/shared';
 import { apiFetch } from '../../lib/api';
 import { Btn, btnStyle, ErrorBanner, Field, Input } from '../../components/ui';
+import { leaveAuthPage } from '../../lib/leave-auth-page';
 
 interface LoginResponse {
   mfaSetupRequired: boolean;
@@ -85,7 +85,7 @@ export default function LoginForm({
     }
     if (res.data.mfaSetupRequired) router.push(`/mfa/setup${nextQuery(next)}`);
     else if (res.data.mfaChallengeRequired) router.push(`/mfa/challenge${nextQuery(next)}`);
-    else router.push(safeNextPath(next) ?? '/');
+    else leaveAuthPage(next, router.push);
   }
 
   const ssoPart = (
