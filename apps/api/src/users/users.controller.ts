@@ -137,6 +137,9 @@ export class UsersController {
   @InteractiveOnly()
   @HttpCode(HttpStatus.OK)
   @RequirePermission('user.manage')
+  // The response carries a setup link that sets a new password and clears
+  // MFA, so it needs a fresh second factor like the other takeover routes.
+  @RequireStepUp()
   async reissueInvite(
     @CurrentUser() actor: AuthedUser,
     @Param('id', new ParseUUIDPipe()) id: string,

@@ -22,7 +22,7 @@ import { AUDIT_ACTIONS } from '../audit/audit-actions.js';
 import { SetupTokenService } from '../users/setup-token.service.js';
 import { themeFromDb, accentFromDb } from './ui-preferences.mapping.js';
 import type { AuthedUser } from '../common/current-user.decorator.js';
-import { revokeDelegatedAccessForUser } from './revoke-api-keys.js';
+import { lockUserForAuthorityChange, revokeDelegatedAccessForUser } from './revoke-api-keys.js';
 import { effectiveSession } from './session-policy.js';
 
 /**
@@ -515,6 +515,23 @@ export class AuthService {
     const passwordHash = await this.passwords.hash(newPassword);
 
     await this.prisma.$transaction(async (tx) => {
+      // Lock the user row FIRST, then touch the token row. Re-issue and
+      // promotion take the user row and then write tokens; consuming the
+      // token before locking the user would be the opposite order and
+      // could deadlock with them (Postgres 40P01). Existence and activity
+      // are re-judged on the locked row: the read above may be stale by now.
+      // Same generic error as every other invalid-link outcome.
+      if (!(await lockUserForAuthorityChange(tx, user.id))) {
+        throw new BadRequestException('Setup link is invalid or expired');
+      }
+      const locked = await tx.user.findUnique({
+        where: { id: user.id },
+        select: { isActive: true },
+      });
+      if (!locked || !locked.isActive) {
+        throw new BadRequestException('Setup link is invalid or expired');
+      }
+
       // Consume the token atomically: re-assert the validity conditions
       // (unconsumed AND unexpired) in the WHERE clause so the single-use
       // invariant holds under concurrency and a token that expired between

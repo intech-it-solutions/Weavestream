@@ -759,6 +759,7 @@ export class UploadsService {
         mimeType: true,
         attachedToType: true,
         attachedToId: true,
+        uploaderId: true,
       },
     });
     if (!upload) throw new NotFoundException();
@@ -784,6 +785,7 @@ export class UploadsService {
         thumbnailKey: true,
         attachedToType: true,
         attachedToId: true,
+        uploaderId: true,
       },
     });
     if (!upload) throw new NotFoundException();
@@ -967,6 +969,11 @@ export class UploadsService {
       where: { id: uploadId, companyId },
     });
     if (!upload) throw new NotFoundException();
+    // A client user with upload rights may not delete a file they may not
+    // read. Asset uploads only: every other type deletes as it always did.
+    if (actor.role === 'CLIENT_USER' && upload.attachedToType === 'asset') {
+      await this.assertReadable(companyId, upload, actor);
+    }
     if (upload.deletedAt) {
       return this.serialize(upload);
     }
@@ -1017,6 +1024,9 @@ export class UploadsService {
       where: { id: uploadId, companyId },
     });
     if (!upload) throw new NotFoundException();
+    if (actor.role === 'CLIENT_USER' && upload.attachedToType === 'asset') {
+      await this.assertReadable(companyId, upload, actor);
+    }
     if (upload.deletedAt) {
       return this.serialize(upload);
     }
@@ -1469,7 +1479,8 @@ export class UploadsService {
    * Drop entries whose parent entity isn't readable to the actor.
    * Batches one query per parent type so the cost is bounded regardless
    * of page size. Mirrors `assertReadable`:
-   *   - `asset` rows pass through (no Asset.visibleToClients flag).
+   *   - `asset` rows follow `clientMayReadAssetUpload` for clients (hidden
+   *     FILE-field files are dropped); staff keep every row.
    *   - `article` with attachedToId → require visible non-archived article.
    *   - `article` without attachedToId → require `state === 'live'`
    *     (already classified above for the same page).
@@ -1505,7 +1516,12 @@ export class UploadsService {
       ),
     );
 
-    const [visibleArticles, visiblePasswords, visibleAssetFields] =
+    const assetUploads =
+      actor.role === 'CLIENT_USER'
+        ? serialized.filter((p) => p.attachedToType === 'asset')
+        : [];
+
+    const [visibleArticles, visiblePasswords, visibleAssetFields, readableAssetUploads] =
       await Promise.all([
         articleIds.length
           ? this.prisma.article.findMany({
@@ -1551,6 +1567,7 @@ export class UploadsService {
               select: { id: true },
             })
           : Promise.resolve([] as { id: string }[]),
+        this.clientReadableAssetUploads(companyId, assetUploads, actor),
       ]);
 
     const articleOk = new Set(visibleArticles.map((r) => r.id));
@@ -1562,7 +1579,8 @@ export class UploadsService {
     return serialized.filter((p) => {
       switch (p.attachedToType) {
         case 'asset':
-          return true;
+          if (actor.role !== 'CLIENT_USER') return true;
+          return readableAssetUploads.has(p.id);
         case 'article':
           if (actor.role !== 'CLIENT_USER') return true;
           if (p.attachedToId) return articleOk.has(p.attachedToId);
@@ -1652,6 +1670,7 @@ export class UploadsService {
       archived_at: Date | null;
       content_text: string | null;
       markdown_source: string | null;
+      html_source: string | null;
     };
     type VersionRow = {
       article_id: string;
@@ -1660,17 +1679,26 @@ export class UploadsService {
       archived_at: Date | null;
       content_text: string | null;
       markdown_source: string | null;
+      html_source: string | null;
     };
+
+    // An article keeps its body in exactly one of `content` (Tiptap),
+    // `markdown_source` or `html_source`, so the first non-null one is the
+    // body. Match case-insensitively (the extractor does), after a cheap
+    // ILIKE on the id so the regex only runs on likely rows.
+    const likes = uniqueIds.map((id) => `%${id}%`);
 
     const [liveRows, versionRows] = await Promise.all([
       this.prisma.$queryRaw<LiveRow[]>(Prisma.sql`
         SELECT a.id, a.slug, a.title, a.archived_at,
                a.content::text AS content_text,
-               a.markdown_source
+               a.markdown_source,
+               a.html_source
           FROM articles a
          WHERE a.company_id = ${companyId}::uuid
            ${visibilityFilter}
-           AND (a.content::text ~ ${pattern} OR a.markdown_source ~ ${pattern})
+           AND COALESCE(a.content::text, a.markdown_source, a.html_source) ILIKE ANY(${likes}::text[])
+           AND COALESCE(a.content::text, a.markdown_source, a.html_source) ~* ${pattern}
       `),
       this.prisma.$queryRaw<VersionRow[]>(Prisma.sql`
         SELECT a.id          AS article_id,
@@ -1678,13 +1706,15 @@ export class UploadsService {
                a.title,
                a.archived_at,
                v.content::text AS content_text,
-               v.markdown_source
+               v.markdown_source,
+               v.html_source
           FROM article_versions v
           JOIN articles a ON a.id = v.article_id
          WHERE v.company_id = ${companyId}::uuid
            AND v.is_draft = FALSE
            ${visibilityFilter}
-           AND (v.content::text ~ ${pattern} OR v.markdown_source ~ ${pattern})
+           AND COALESCE(v.content::text, v.markdown_source, v.html_source) ILIKE ANY(${likes}::text[])
+           AND COALESCE(v.content::text, v.markdown_source, v.html_source) ~* ${pattern}
       `),
     ]);
 
@@ -1693,7 +1723,7 @@ export class UploadsService {
     // we want the highest-priority owner to win.
     for (const row of liveRows) {
       const ids = extractEmbeddedUploadIds(
-        row.content_text ?? row.markdown_source,
+        row.content_text ?? row.markdown_source ?? row.html_source,
       );
       for (const id of ids) {
         if (!wanted.has(id)) continue;
@@ -1713,7 +1743,7 @@ export class UploadsService {
     }
     for (const row of versionRows) {
       const ids = extractEmbeddedUploadIds(
-        row.content_text ?? row.markdown_source,
+        row.content_text ?? row.markdown_source ?? row.html_source,
       );
       for (const id of ids) {
         if (!wanted.has(id)) continue;
@@ -1916,6 +1946,118 @@ export class UploadsService {
   }
 
   /**
+   * The subset of `uploads` (all `asset` uploads) a CLIENT_USER may read:
+   * see `clientMayReadAssetUpload`. Two batched lookups at most for the
+   * whole set: current FILE field values, then version history for the
+   * panel-attachment candidates.
+   */
+  private async clientReadableAssetUploads(
+    companyId: string,
+    uploads: Array<{ id: string; attachedToId: string | null; uploaderId?: string | null }>,
+    actor: AuthedUser,
+  ): Promise<Set<string>> {
+    const readable = new Set<string>();
+    if (uploads.length === 0) return readable;
+    const refs = await this.fileFieldReferences(
+      companyId,
+      uploads.map((u) => u.id),
+    );
+    const panel = uploads.filter((u) => !refs.has(u.id) && u.attachedToId);
+    const removedFromHidden = await this.removedFromHiddenFields(companyId, panel);
+    for (const u of uploads) {
+      if (clientMayReadAssetUpload(u, refs.get(u.id), removedFromHidden.has(u.id), actor)) {
+        readable.add(u.id);
+      }
+    }
+    return readable;
+  }
+
+  /**
+   * Uploads that an asset's version history held in a FILE field that is now
+   * hidden from clients, archived or gone. Removing or replacing a file
+   * leaves its row on the asset with no field value pointing at it, so
+   * without this it would look like a plain panel attachment. Each version
+   * row maps `AssetField.id` to the field's value, so one query finds the
+   * pairs; company and ids are bound, nothing is interpolated.
+   *
+   * Limits: a version row an operator redacted, or one pruned past the
+   * history cap, no longer names the file.
+   */
+  private async removedFromHiddenFields(
+    companyId: string,
+    uploads: Array<{ id: string; attachedToId: string | null }>,
+  ): Promise<Set<string>> {
+    const hidden = new Set<string>();
+    if (uploads.length === 0) return hidden;
+    const uploadIds = uploads.map((u) => u.id);
+    const assetIds = Array.from(
+      new Set(uploads.map((u) => u.attachedToId).filter((id): id is string => id !== null)),
+    );
+    const rows = await this.prisma.$queryRaw<Array<{ uploadId: string }>>`
+      SELECT DISTINCT (e.elem ->> 'uploadId') AS "uploadId"
+      FROM asset_versions v
+      CROSS JOIN LATERAL jsonb_each(
+        CASE WHEN jsonb_typeof(v.field_values) = 'object' THEN v.field_values ELSE '{}'::jsonb END
+      ) AS k(field_id, field_value)
+      CROSS JOIN LATERAL jsonb_array_elements(
+        CASE WHEN jsonb_typeof(k.field_value) = 'array' THEN k.field_value ELSE '[]'::jsonb END
+      ) AS e(elem)
+      LEFT JOIN asset_fields af ON af.id::text = k.field_id
+      WHERE v.company_id = ${companyId}::uuid
+        AND v.asset_id = ANY(${assetIds}::uuid[])
+        AND jsonb_typeof(e.elem) = 'object'
+        AND (e.elem ->> 'uploadId') = ANY(${uploadIds}::text[])
+        AND (af.id IS NULL OR af.visible_to_clients = FALSE OR af.archived_at IS NOT NULL)
+    `;
+    for (const row of rows) hidden.add(row.uploadId);
+    return hidden;
+  }
+
+  /**
+   * Which of `uploadIds` appear in a FILE field value, and whether any such
+   * field is visible to clients. An asset upload row records only the
+   * asset id, so the field's hidden flag is found here, from the
+   * `asset_field_values` JSON (`[{ uploadId, ... }]`). One query for the
+   * whole batch, scoped to the company; ids are bound values.
+   *
+   * Archived assets are not treated specially: the asset read path serves
+   * archived assets to client users too (portal shows them tagged), so only
+   * the FIELD's visibility and archive state decide.
+   */
+  private async fileFieldReferences(
+    companyId: string,
+    uploadIds: string[],
+  ): Promise<Map<string, FileFieldReference>> {
+    const refs = new Map<string, FileFieldReference>();
+    if (uploadIds.length === 0) return refs;
+    const wanted = new Set(uploadIds);
+    const rows = await this.prisma.assetFieldValue.findMany({
+      where: {
+        companyId,
+        assetField: { fieldType: 'FILE' },
+        OR: uploadIds.map((uploadId) => ({
+          value: { array_contains: [{ uploadId }] },
+        })),
+      },
+      select: {
+        value: true,
+        assetField: { select: { visibleToClients: true, archivedAt: true } },
+      },
+    });
+    for (const row of rows) {
+      if (!Array.isArray(row.value)) continue;
+      const fieldVisible = row.assetField.visibleToClients && row.assetField.archivedAt === null;
+      for (const entry of row.value as unknown[]) {
+        const uploadId = (entry as { uploadId?: unknown } | null)?.uploadId;
+        if (typeof uploadId !== 'string' || !wanted.has(uploadId)) continue;
+        const prev = refs.get(uploadId);
+        refs.set(uploadId, { visible: (prev?.visible ?? false) || fieldVisible });
+      }
+    }
+    return refs;
+  }
+
+  /**
    * Parent-visibility gate for CLIENT_USER on every upload read path.
    * Other roles pass through. The upload row's `companyId` + `upload.read`
    * permission already proves tenant membership; this check ensures a
@@ -1927,7 +2069,9 @@ export class UploadsService {
    *                             article body (no archived/versioned)
    *   password                → require visible, non-archived password
    *   asset_field             → require visible, non-archived field
-   *   asset                   → allowed (Asset has no visibleToClients)
+   *   asset                   → see `clientMayReadAssetUpload`: denied when
+   *                             the file sits in a FILE field hidden from
+   *                             clients; panel attachments stay readable
    *   null attachedToType     → denied (no parent to authorize against)
    *
    * All failures throw NotFoundException to avoid leaking existence,
@@ -1939,6 +2083,7 @@ export class UploadsService {
       id: string;
       attachedToType: string | null;
       attachedToId: string | null;
+      uploaderId?: string | null;
     },
     actor?: AuthedUser,
   ): Promise<void> {
@@ -1949,8 +2094,12 @@ export class UploadsService {
     };
 
     switch (upload.attachedToType) {
-      case 'asset':
+      case 'asset': {
+        if (actor.role !== 'CLIENT_USER') return;
+        const readable = await this.clientReadableAssetUploads(companyId, [upload], actor);
+        if (!readable.has(upload.id)) return deny();
         return;
+      }
       case 'password': {
         if (!upload.attachedToId) return deny();
         const row = await this.prisma.password.findFirst({
@@ -2066,4 +2215,32 @@ function statePriority(state: ArticleLinkState): number {
     case 'orphan':
       return 0;
   }
+}
+
+/** What the FILE fields say about one upload; absent means no field holds it. */
+interface FileFieldReference {
+  /** True when at least one referencing field is visible to clients and not archived. */
+  visible: boolean;
+}
+
+/**
+ * CLIENT_USER read rule for an `asset` upload.
+ *   - held by a FILE field: readable only if at least one such field is
+ *     visible to clients and not archived;
+ *   - not held by any field and linked to an asset: a panel attachment,
+ *     readable as before, unless version history shows the file was removed
+ *     from a field that is hidden from clients;
+ *   - not held by any field and unlinked: readable only by its uploader
+ *     (the same "no parent to authorise against" denial as the other
+ *     parent types, with the uploader exception for a not-yet-saved form).
+ */
+function clientMayReadAssetUpload(
+  upload: { attachedToId: string | null; uploaderId?: string | null },
+  ref: FileFieldReference | undefined,
+  removedFromHiddenField: boolean,
+  actor: AuthedUser,
+): boolean {
+  if (ref) return ref.visible;
+  if (upload.attachedToId) return !removedFromHiddenField;
+  return upload.uploaderId != null && upload.uploaderId === actor.id;
 }

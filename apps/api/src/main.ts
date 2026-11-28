@@ -19,6 +19,8 @@ import { topologyWarnings } from '@weavestream/shared/server';
 import { startInternalListener } from './common/internal-listener.js';
 import { articleWriteBodyParser } from './common/article-body-limit.js';
 import { cookieNames } from './auth/cookies.js';
+import { ApiKeyService } from './auth/api-key.service.js';
+import { SettingsService } from './settings/settings.service.js';
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule, {
@@ -138,10 +140,19 @@ async function bootstrap() {
   // Article create/update alone get a larger limit for 8 MB html
   // sources (see `common/article-body-limit.ts`); registered first so the
   // global 2 MB parser below skips a body it has already read.
-  // Only for requests that carry a credential-shaped cookie/bearer (a
-  // cheap pre-filter, not auth), so an anonymous request stays at 2 MB.
+  // Only for a signature-valid signed cookie, a delegation handle on the
+  // internal listener, or an API key that verifies against the database
+  // (same lookup AuthGuard makes); anything else stays at 2 MB.
   const authCookies = cookieNames(app.get(EnvService));
-  app.use(articleWriteBodyParser({ credentialCookies: [authCookies.access, authCookies.session] }));
+  const apiKeyService = app.get(ApiKeyService, { strict: false });
+  const settingsService = app.get(SettingsService, { strict: false });
+  app.use(
+    articleWriteBodyParser({
+      credentialCookies: [authCookies.access, authCookies.session],
+      verifyApiKey: async (token) =>
+        (await settingsService.apiKeysEnabled()) && (await apiKeyService.verify(token)) !== null,
+    }),
+  );
   app.useBodyParser('json', { limit: '2mb' });
   app.useBodyParser('urlencoded', { extended: true, limit: '2mb' });
 

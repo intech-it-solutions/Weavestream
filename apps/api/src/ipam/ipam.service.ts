@@ -5,7 +5,8 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
-import type { Prisma, Subnet, IpReservation } from '@prisma/client';
+import { Prisma } from '@prisma/client';
+import type { Subnet, IpReservation } from '@prisma/client';
 import {
   createIpReservationSchema,
   createSubnetSchema,
@@ -165,7 +166,9 @@ export class IpamService {
   ): Promise<SubnetDetail> {
     const subnet = await this.getSubnetById(actor, companyId, id);
     const [occupants, reservations] = await Promise.all([
-      this.listOccupants(companyId, subnet.cidr),
+      this.listOccupants(companyId, subnet.cidr, {
+        clientVisibleOnly: actor.role === 'CLIENT_USER',
+      }),
       this.prisma.ipReservation.findMany({
         where: { subnetId: id, companyId },
         orderBy: { ipAddress: 'asc' },
@@ -199,10 +202,21 @@ export class IpamService {
     return { subnet, utilization, occupants, reservations, conflicts, provenance };
   }
 
+  /**
+   * Assets holding an IP inside `cidr`. `clientVisibleOnly` is for client
+   * portal reads: an IP_ADDRESS field hidden from clients, or archived, must
+   * not show up as an occupant, in the list, in utilization or in conflicts.
+   * Internal callers leave it off and see everything.
+   */
   async listOccupants(
     companyId: string,
     cidr: string,
+    options: { clientVisibleOnly?: boolean } = {},
   ): Promise<SubnetOccupant[]> {
+    const clientFilter = options.clientVisibleOnly
+      ? Prisma.sql`AND af.visible_to_clients = TRUE
+          AND af.archived_at IS NULL`
+      : Prisma.empty;
     // We deliberately avoid `::inet` casts on user-supplied data: a single
     // malformed value (e.g. an asset whose IP_ADDRESS field somehow holds
     // "10.0.0.35, 10.0.0.50" because of a legacy import or a driver that
@@ -244,6 +258,7 @@ export class IpamService {
           AND afv.value IS NOT NULL
           AND jsonb_typeof(afv.value) = 'string'
           AND (afv.value #>> '{}') ~ '^[0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,3}(/[0-9]{1,2})?$'
+          ${clientFilter}
       `;
     } catch (err) {
       this.logger.warn(`listOccupants query failed for CIDR ${cidr}: ${err}`);
@@ -298,7 +313,9 @@ export class IpamService {
 
     const results = await Promise.all(
       subnets.map(async (subnet) => {
-        const occupants = await this.listOccupants(companyId, subnet.cidr);
+        const occupants = await this.listOccupants(companyId, subnet.cidr, {
+          clientVisibleOnly: actor.role === 'CLIENT_USER',
+        });
         const occupantIps = occupants.map((o) => o.ip);
         const resCount = resBySubnet.get(subnet.id) ?? 0;
 

@@ -18,6 +18,7 @@ import { AuditLogService } from '../audit/audit.service.js';
 import { AUDIT_ACTIONS } from '../audit/audit-actions.js';
 import { EnvService } from '../config/env.service.js';
 import { StepUpService } from '../auth/step-up/step-up.service.js';
+import { assertActorMayManageTarget } from '../rbac/actor-authority.js';
 import { ipOf, isPrivatePeer, normalizeIp } from '../common/request-meta.js';
 import type { AuthedUser } from '../common/current-user.decorator.js';
 import {
@@ -486,9 +487,10 @@ export class SecurityService {
     await this.prisma.$transaction(async (tx) => {
       const key = await tx.apiKey.findFirst({
         where: { id, revokedAt: null },
-        select: { id: true, userId: true, name: true },
+        select: { id: true, userId: true, name: true, user: { select: { role: true } } },
       });
       if (!key) throw new NotFoundException('API key not found');
+      assertActorMayManageTarget(actor, key.user.role);
       const { count } = await tx.apiKey.updateMany({
         where: { id: key.id, revokedAt: null },
         data: { revokedAt: new Date() },
@@ -519,9 +521,10 @@ export class SecurityService {
     const revoked = await this.prisma.$transaction(async (tx) => {
       const session = await tx.session.findUnique({
         where: { id: sessionId },
-        select: { id: true, userId: true, revokedAt: true },
+        select: { id: true, userId: true, revokedAt: true, user: { select: { role: true } } },
       });
       if (!session) throw new NotFoundException('Session not found');
+      assertActorMayManageTarget(actor, session.user.role);
       if (session.revokedAt) {
         // Already revoked — surface the same response shape so the UI
         // can refresh without showing an error, and emit the audit

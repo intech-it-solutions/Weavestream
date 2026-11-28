@@ -472,3 +472,71 @@ describe('SearchService hit enrichment under tenant scope', () => {
     );
   });
 });
+
+/**
+ * M3: for a client user, `upload` hits follow the same read rules as
+ * `UploadsService` (password, article, asset, asset_field, no parent), as a
+ * SQL predicate inside the one search query, so LIMIT/OFFSET and what a page
+ * reveals stay correct. Staff SQL must not change. The rows PostgreSQL
+ * returns are proven in `search.client-uploads.db.spec.ts`.
+ */
+describe('SearchService client upload visibility (M3)', () => {
+  async function runSearch(actor: AuthedUser) {
+    const { svc, queryRaw } = makeService();
+    await runWithTenantContext(makeCtx(actor), () =>
+      svc.search(actor, { q: 'gateway', includeArchived: true }),
+    );
+    return capturedSql(queryRaw);
+  }
+
+  it('gates upload hits for a client on the parent entity, inside the single query', async () => {
+    const actor = makeActor('CLIENT_USER');
+    const { sql, values } = await runSearch(actor);
+    expect(sql).toContain("si.entity_type <> 'upload'");
+    expect(sql).toContain("u.attached_to_type");
+    for (const table of ['passwords', 'articles', 'asset_fields', 'asset_field_values', 'asset_versions']) {
+      expect(sql).toContain(table);
+    }
+    expect(sql).toContain('u.deleted_at IS NULL');
+    // The actor id (own unlinked upload) is a bound value, never SQL text.
+    expect(values).toContain(actor.id);
+    expect(sql).not.toContain(actor.id);
+  });
+
+  it('stays company-scoped inside the predicate', async () => {
+    const { sql } = await runSearch(makeActor('CLIENT_USER'));
+    expect(sql).toMatch(/u\.company_id = si\.company_id/);
+    expect(sql).toMatch(/afv\.company_id = u\.company_id/);
+    expect(sql).toMatch(/v\.company_id = u\.company_id/);
+  });
+
+  it('does not add the client upload rules for staff', async () => {
+    for (const role of ['OPERATOR', 'SUPER_ADMIN', 'CONTRACTOR'] as const) {
+      const { sql } = await runSearch(makeActor(role));
+      expect(sql).not.toContain('asset_field_values');
+      expect(sql).not.toContain('asset_versions');
+      expect(sql).not.toContain('u.deleted_at IS NULL');
+    }
+  });
+
+  it('applies to pinned and unpinned, with and without archived entries', async () => {
+    const actor = makeActor('CLIENT_USER');
+    for (const req of [{ q: 'x' }, { q: 'x', companyId: COMPANY_ID, includeArchived: true }]) {
+      const { svc, queryRaw } = makeService();
+      await runWithTenantContext(makeCtx(actor), () => svc.search(actor, req));
+      expect(capturedSql(queryRaw).sql).toContain('asset_versions');
+    }
+  });
+});
+
+describe('SearchService result order (deterministic paging)', () => {
+  it('ends ORDER BY with entity_type and entity_id so ties page stably', async () => {
+    const actor = makeActor('OPERATOR');
+    const { svc, queryRaw } = makeService();
+    await runWithTenantContext(makeCtx(actor), () => svc.search(actor, { q: 'gateway' }));
+    const { sql } = capturedSql(queryRaw);
+    expect(sql.replace(/\s+/g, ' ')).toContain(
+      'ORDER BY score DESC, si.updated_at DESC, si.entity_type, si.entity_id',
+    );
+  });
+});

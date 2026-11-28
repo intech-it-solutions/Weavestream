@@ -20,6 +20,12 @@ import {
   lockUserForAuthorityChange,
   revokeDelegatedAccessForUser,
 } from '../auth/revoke-api-keys.js';
+import {
+  assertActorMayManageTarget,
+  assertAnotherActiveSuperAdmin,
+  assertMayGrantOperatorAuthority,
+  lockSuperAdminRoster,
+} from '../rbac/actor-authority.js';
 
 /**
  * The user fields an admin route may return. An explicit allowlist, applied
@@ -144,6 +150,14 @@ export class UsersService {
     if (input.role === 'SUPER_ADMIN' && actor.role !== 'SUPER_ADMIN') {
       throw new ForbiddenException('Only SUPER_ADMIN can create SUPER_ADMIN users');
     }
+
+    // Holding `user.manage` does not let an actor hand out authority they
+    // lack: capabilities must be ones they hold, global access no higher
+    // than their own.
+    assertMayGrantOperatorAuthority(actor, {
+      globalAccess: input.globalAccess,
+      platformCapabilities: input.platformCapabilities,
+    });
 
     // Operator-axes consistency. The Zod schema already rejects
     // mismatched combos; we double-check here so any bypass
@@ -310,9 +324,17 @@ export class UsersService {
       authorityChanged,
       revoked,
     } = await this.prisma.$transaction(async (tx) => {
+      // A role or activity change can remove an active SUPER_ADMIN. Join the
+      // roster queue first (before the row lock, so lock order is fixed).
+      if (input.role !== undefined || input.isActive === false) {
+        await lockSuperAdminRoster(tx);
+      }
       if (!(await lockUserForAuthorityChange(tx, id))) throw new NotFoundException();
       const before = await tx.user.findUnique({ where: { id } });
       if (!before) throw new NotFoundException();
+
+      // Judged on the locked row: any edit to a SUPER_ADMIN is theirs alone.
+      assertActorMayManageTarget(actor, before.role);
 
       if (input.isActive === false && before.id === actor.id) {
         throw new BadRequestException('Cannot deactivate yourself');
@@ -331,6 +353,34 @@ export class UsersService {
         throw new ForbiddenException(
           'Only SUPER_ADMIN can promote to or demote from SUPER_ADMIN',
         );
+      }
+
+      if (
+        before.role === 'SUPER_ADMIN' &&
+        before.isActive &&
+        (input.isActive === false || (isRoleChange && input.role !== 'SUPER_ADMIN'))
+      ) {
+        await assertAnotherActiveSuperAdmin(tx, id);
+      }
+
+      assertMayGrantOperatorAuthority(
+        actor,
+        {
+          globalAccess: input.globalAccess,
+          platformCapabilities: input.platformCapabilities,
+        },
+        before,
+      );
+
+      // A setup link issued while this user was an ordinary account sets a
+      // password and clears MFA when redeemed. It may have been issued by an
+      // actor who could not do that to a SUPER_ADMIN, so a promotion voids
+      // every open link, in the same transaction as the role write.
+      if (isRoleChange && input.role === 'SUPER_ADMIN') {
+        await tx.userSetupToken.updateMany({
+          where: { userId: id, consumedAt: null },
+          data: { consumedAt: new Date() },
+        });
       }
 
       // Resolve the effective post-update role so we can validate the
@@ -559,18 +609,29 @@ export class UsersService {
     id: string,
     meta: { ip: string; userAgent: string },
   ) {
-    const user = await this.prisma.user.findUnique({ where: { id } });
-    if (!user) throw new NotFoundException();
-    if (!user.isActive) throw new ForbiddenException('User is deactivated');
+    // Lock, judge, revoke and issue as one unit. Judging the role before the
+    // lock would let a concurrent promotion to SUPER_ADMIN land between the
+    // check and the token write, leaving a live setup link on a super admin
+    // that a non-super-admin issued. The promotion takes the same lock and
+    // voids open links, so whichever commits second sees the other.
+    const { apiKeys: apiKeysRevoked, mcpConnections: mcpConnectionsRevoked, invite } =
+      await this.prisma.$transaction(async (tx) => {
+        if (!(await lockUserForAuthorityChange(tx, id))) throw new NotFoundException();
+        const user = await tx.user.findUnique({ where: { id } });
+        if (!user) throw new NotFoundException();
+        assertActorMayManageTarget(actor, user.role);
+        if (!user.isActive) throw new ForbiddenException('User is deactivated');
 
-    // A re-invite answers a lost password or a suspected compromise. Kill the
-    // user's API keys now rather than at acceptance: the link may sit unused
-    // for days, or never be used, and the keys would stay live throughout.
-    // Revoke *before* issuing so a failure in between can only leave the
-    // account more locked down, never with a fresh link and live keys.
-    const { apiKeys: apiKeysRevoked, mcpConnections: mcpConnectionsRevoked } =
-      await revokeDelegatedAccessForUser(this.prisma, id);
-    const invite = await this.setupTokens.issue(id, actor.id);
+        // A re-invite answers a lost password or a suspected compromise. Kill
+        // the user's API keys now rather than at acceptance: the link may sit
+        // unused for days, or never be used, and the keys would stay live
+        // throughout. Revoke *before* issuing so a failure in between can only
+        // leave the account more locked down, never with a fresh link and live
+        // keys.
+        const revoked = await revokeDelegatedAccessForUser(tx, id);
+        const invite = await this.setupTokens.issue(id, actor.id, tx);
+        return { ...revoked, invite };
+      });
 
     await this.audit.log({
       actorId: actor.id,
@@ -591,16 +652,21 @@ export class UsersService {
     id: string,
     meta: { ip: string; userAgent: string },
   ) {
-    const before = await this.prisma.user.findUnique({ where: { id } });
-    if (!before) throw new NotFoundException();
-
     // The actor's recent-sign-in gate that used to live here was replaced
     // by the unified step-up mechanism: this route now carries
     // `@RequireStepUp()` (see users.controller.ts), which re-confirms a
     // fresh credential bound to the session — strictly stronger than
     // trusting a 5-minute-old `lastLoginAt`.
 
-    await this.prisma.$transaction(async (tx) => {
+    // The role is judged on the locked row, in the same transaction as the
+    // writes, so a concurrent promotion to SUPER_ADMIN cannot slip between
+    // the check and the reset.
+    const before = await this.prisma.$transaction(async (tx) => {
+      if (!(await lockUserForAuthorityChange(tx, id))) throw new NotFoundException();
+      const before = await tx.user.findUnique({ where: { id } });
+      if (!before) throw new NotFoundException();
+      assertActorMayManageTarget(actor, before.role);
+
       await tx.user.update({
         where: { id },
         data: {
@@ -620,6 +686,7 @@ export class UsersService {
       // but only until the user re-enrolls — at which point every surviving
       // key silently resumes full access, invisible on the sessions page.
       await revokeDelegatedAccessForUser(tx, id);
+      return before;
     });
 
     await this.audit.log({

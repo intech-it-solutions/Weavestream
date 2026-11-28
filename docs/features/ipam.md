@@ -61,6 +61,8 @@ IPAM is also available in the client portal as a read-only experience:
 - Subnet list with utilization and conflict indicators
 - Per-subnet detail view of occupants, reservations, and address space
 
+Occupants that come from an IP address field hidden from clients, or from an archived field, are left out of the portal. Utilization, claimed and free counts, and conflicts in the portal are worked out from what the client can see, so they can differ from the staff view of the same subnet.
+
 ## Permissions and Scope
 
 - Read operations require `asset.read` within the company

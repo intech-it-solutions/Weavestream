@@ -825,6 +825,10 @@ describe('UploadsService.assertReadable (CLIENT_USER gate)', () => {
       assetField: {
         findFirst: jest.fn().mockResolvedValue(opts.assetField ?? null),
       },
+      // H3: asset uploads are checked against FILE field values; none here.
+      assetFieldValue: { findMany: jest.fn().mockResolvedValue([]) },
+      // H3: version-history lookup for panel attachments; nothing removed here.
+      $queryRaw: jest.fn().mockResolvedValue([]),
     };
     const storage = {
       getObjectStream: jest.fn().mockResolvedValue(storageStream),
@@ -1411,6 +1415,10 @@ describe('UploadsService.paginatedList CLIENT_USER filter', () => {
       article: { findMany: articleFindMany },
       password: { findMany: passwordFindMany },
       assetField: { findMany: assetFieldFindMany },
+      // H3: asset uploads are checked against FILE field values; none here.
+      assetFieldValue: { findMany: jest.fn().mockResolvedValue([]) },
+      // H3: version-history lookup for panel attachments; nothing removed here.
+      $queryRaw: jest.fn().mockResolvedValue([]),
     };
     const service = new UploadsService(
       prisma as never,

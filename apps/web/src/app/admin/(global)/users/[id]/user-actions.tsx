@@ -107,6 +107,8 @@ export function UserActions({ user, isSelf }: { user: UserDetail; isSelf: boolea
     });
     setPending(false);
     if (!res.ok || !res.data) {
+      // A dismissed step-up prompt is the user's choice, not an error.
+      if (res.stepUpCancelled) return;
       toast.push('Could not generate setup link.', 'danger');
       return;
     }
