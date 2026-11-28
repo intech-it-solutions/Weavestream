@@ -43,6 +43,15 @@ describe('redactPublicLinkPath', () => {
     );
   });
 
+  it.each([
+    ['/api/v1/auth/sso/login?return=halo-client:123', '/api/v1/auth/sso/login'],
+    ['/api/v1/auth/sso/callback?code=c&state=s', '/api/v1/auth/sso/callback'],
+    ['/api/v1/AUTH//SSO/login?return=halo-client:123', '/api/v1/AUTH//SSO/login'],
+    ['/api/v1/auth/sso-settings?x=1', '/api/v1/auth/sso-settings?x=1'],
+  ])('drops the query string of a single sign-on request: %s', (target, out) => {
+    expect(redactPublicLinkPath(target)).toBe(out);
+  });
+
   it('passes undefined through', () => {
     expect(redactPublicLinkPath(undefined)).toBeUndefined();
   });

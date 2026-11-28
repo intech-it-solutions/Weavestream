@@ -87,7 +87,7 @@ https://<your Weavestream address>/admin/go/halo/client/<Halo client id>
 https://<your Weavestream address>/admin/go/halo/user/<Halo user id>
 ```
 
-Use the id variable your Halo version offers. Someone who is signed out signs in and comes back to the link. The page opens only if that person may read the company (and the asset); otherwise it says "Not found", the same as for an id that does not exist, for a disabled mapping or integration, or when two Halo instances use the same id and the person may see both.
+Use the id variable your Halo version offers. Someone who is signed out signs in, with a password or single sign-on and any two-factor step, and comes back to the link. A failed single sign-on keeps the link for the next try. The page opens only if that person may read the company (and the asset); otherwise it says "Not found", the same as for an id that does not exist, for a disabled mapping or integration, or when two Halo instances use the same id and the person may see both.
 
 ## Troubleshooting
 

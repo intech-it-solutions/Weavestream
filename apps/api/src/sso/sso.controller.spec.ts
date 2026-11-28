@@ -1,7 +1,9 @@
 import 'reflect-metadata';
+import { parse as parseQuery } from 'node:querystring';
 import { ForbiddenException, Logger, NotFoundException } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import type { Request, Response } from 'express';
+import { safeNextPath } from '@weavestream/shared';
 import type { EnvService } from '../config/env.service.js';
 import { AUTH_THROTTLE_KEY, IS_PUBLIC_KEY } from '../common/public.decorator.js';
 import { AUTHED_ONLY_KEY } from '../rbac/require-permission.decorator.js';
@@ -158,6 +160,40 @@ describe('SsoController', () => {
       const { controller, sso } = makeController();
       await controller.login('/oauth/consent/abc', fakeRes().res);
       expect(sso.begin).toHaveBeenCalledWith(undefined, '/oauth/consent/abc');
+    });
+
+    // The API uses Express's `simple` query parser, which is Node's querystring.
+    it.each([
+      ['next=%2Fadmin%2Fgo%2Fhalo%2Fclient%2F123', '/admin/go/halo/client/123'],
+      ['next=/admin/go/halo/client/123', '/admin/go/halo/client/123'],
+      ['x=1&next=/admin/go/halo/user/42', '/admin/go/halo/user/42'],
+      ['next=/admin/go/halo/client/1&next=/admin/go/halo/client/1', null],
+      ['next=/admin/go/halo/client/1&%6eext=/admin/go/halo/user/2', null],
+      ['next[]=/admin/go/halo/client/1', null],
+      ['next[kind]=client&next[id]=1', null],
+      ['next=%252Fadmin%252Fgo%252Fhalo%252Fclient%252F1', null],
+      ['next=/admin/go/halo/client/%2531', null],
+      ['next=/admin/go/halo/client/1%00', null],
+      ['next=/admin/go/halo/client/1%0A', null],
+      ['next=/admin/go/halo/client/1+', null],
+      ['next=/admin/go/halo/client/1234567890123', null],
+      ['next=/admin/go/halo/site/1', null],
+      ['next=halo-client:1', null],
+      ['next=https://evil.example', null],
+      ['next=//evil.example/admin/go/halo/client/1', null],
+      [`next=${'x'.repeat(5000)}`, null],
+      ['return=/admin/go/halo/client/1', null],
+      ['return=halo-client:1', null],
+      ['', null],
+    ])('reads the query string %j', async (query, path) => {
+      const { controller, sso } = makeController();
+      const { res, raw: r } = fakeRes();
+      await controller.login(parseQuery(query)['next'], res);
+      // What the service keeps is what `safeNextPath` lets through.
+      const [stepUp, next] = sso.begin.mock.calls[0] as unknown as [unknown, unknown];
+      expect(stepUp).toBeUndefined();
+      expect(safeNextPath(next)).toBe(path);
+      expect(r.redirect).toHaveBeenCalledWith(302, IDP_URL);
     });
 
     it('redirects to /login?sso_error=failed when single sign-on is off', async () => {
@@ -331,6 +367,27 @@ describe('SsoController', () => {
         302,
         `${APP_URL}/mfa/challenge?next=${encodeURIComponent(next)}`,
       );
+    });
+
+    it.each([
+      ['neither step is needed', { mfaSetupRequired: false, mfaChallengeRequired: false }, '/admin/go/halo/client/123'],
+      ['a challenge is pending', { mfaSetupRequired: false, mfaChallengeRequired: true }, '/mfa/challenge?next=%2Fadmin%2Fgo%2Fhalo%2Fclient%2F123'],
+      ['setup is required', { mfaSetupRequired: true, mfaChallengeRequired: false }, '/mfa/setup?next=%2Fadmin%2Fgo%2Fhalo%2Fclient%2F123'],
+      ['both are flagged', { mfaSetupRequired: true, mfaChallengeRequired: true }, '/mfa/setup?next=%2Fadmin%2Fgo%2Fhalo%2Fclient%2F123'],
+    ])('on a login from a Halo link where %s: redirects to %s%s', async (_n, flags, path) => {
+      const { controller, sso } = makeController();
+      sso.complete.mockResolvedValue({
+        ok: true,
+        kind: 'login',
+        login: LOGIN_RESULT as never,
+        ...flags,
+        returnTo: '/admin/go/halo/client/123',
+      });
+      const { res, raw, cleared } = fakeRes();
+      await controller.callback('c', 's', undefined, req({ '__Host-ws_sso_flow': 'flow' }), res);
+      expect(raw.redirect).toHaveBeenCalledTimes(1);
+      expect(raw.redirect).toHaveBeenCalledWith(302, `${APP_URL}${path}`);
+      expect(cleared).toEqual(['__Host-ws_sso_flow']);
     });
 
     it('a failure for another flow leaves the flow cookie; any other failure clears it', async () => {

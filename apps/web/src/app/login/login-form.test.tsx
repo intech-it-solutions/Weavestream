@@ -85,6 +85,22 @@ describe('LoginForm single sign-on', () => {
     expect(screen.getByLabelText('Email')).toBeInTheDocument();
   });
 
+  it.each([
+    ['/admin/go/halo/client/123', '?next=%2Fadmin%2Fgo%2Fhalo%2Fclient%2F123'],
+    ['/admin/go/halo/user/42', '?next=%2Fadmin%2Fgo%2Fhalo%2Fuser%2F42'],
+    [CONSENT, `?next=${encodeURIComponent(CONSENT)}`],
+    [null, ''],
+    ['//evil.example', ''],
+    ['/admin/go/halo/site/1', ''],
+    ['/admin/go/halo/client/1?x=1', ''],
+    ['https://evil.example/admin/go/halo/client/1', ''],
+  ])('for next=%j links to the fixed login path with %j', async (next, query) => {
+    config({ enabled: true, providerName: 'Entra', localLoginEnabled: false });
+    render(<LoginForm next={next} />);
+    const link = await screen.findByRole('link', { name: 'Sign in with Entra' });
+    expect(link).toHaveAttribute('href', `/api/v1/auth/sso/login${query}`);
+  });
+
   it('hides the local form until "Use a local account" is clicked', async () => {
     config({ enabled: true, providerName: 'Entra', localLoginEnabled: false });
     render(<LoginForm />);

@@ -1,9 +1,12 @@
-import { createHash } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
+import cookieParser from 'cookie-parser';
+import type { Request, Response } from 'express';
 import { ConflictException, Logger, NotFoundException } from '@nestjs/common';
 import type { EnvService } from '../config/env.service.js';
 import { IdTokenError, type VerifiedIdToken } from './id-token.js';
 import { fakeSsoConfig } from './sso-config.fake.js';
 import { SsoProviderError } from './sso-oidc.service.js';
+import { SsoController } from './sso.controller.js';
 import {
   SsoService,
   STEP_UP_MAX_AUTH_AGE_SEC,
@@ -1463,6 +1466,210 @@ describe('SsoService', () => {
         meta: META,
       });
       expect(out).toEqual({ ok: false, code: 'expired' });
+    });
+  });
+
+  describe('return to a Halo link after sign-in', () => {
+    const RET = '/admin/go/halo/client/123';
+    const signedIn = { linked: { id: 'i-1', user: USER } };
+    const finish = (m: Made, flow: Row, over: Partial<Parameters<SsoService['complete']>[0]> = {}) =>
+      m.svc.complete({
+        flowCookie: JSON.stringify(flow),
+        code: CODE,
+        state: flow['s'],
+        idpError: undefined,
+        meta: META,
+        ...over,
+      });
+    const begin = async (m: Made) => JSON.parse((await m.svc.begin(undefined, RET)).flowCookie) as Row;
+
+    it('keeps it in the login flow only, and sends nothing of it to the provider', async () => {
+      const m = make();
+      expect(await begin(m)).toMatchObject({ p: 'login', r: RET });
+      const sent = m.oidc.authorizationUrl.mock.calls[0]![0] as Row;
+      expect(Object.keys(sent).sort()).toEqual(['challenge', 'nonce', 'reauthenticate', 'selectAccount', 'state']);
+      expect(sent['state']).toMatch(/^[A-Za-z0-9_-]{43}$/);
+      expect(JSON.stringify(sent)).not.toContain('halo');
+    });
+
+    it('is absent from the cookie when there is none', async () => {
+      const m = make();
+      expect(JSON.parse((await m.svc.begin()).flowCookie)).not.toHaveProperty('r');
+      expect(JSON.parse((await m.svc.begin(undefined, null)).flowCookie)).not.toHaveProperty('r');
+    });
+
+    it('comes back on a successful login and is in no audit row or log line', async () => {
+      const log = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+      const m = make(signedIn);
+      expect(await finish(m, await begin(m))).toMatchObject({ ok: true, kind: 'login', returnTo: RET });
+      const recorded = JSON.stringify([m.audit.log.mock.calls, log.mock.calls]);
+      expect(recorded).not.toContain('halo');
+      expect(recorded).not.toContain('"123"');
+    });
+
+    it.each([
+      ['/admin/go/halo/site/1'],
+      ['/admin/go/halo/client/1/../../x'],
+      ['/admin/go/halo/client/1234567890123'],
+      ['/admin/go/halo/client/1\n'],
+      ['https://evil.example'],
+      ['https://evil.example/admin/go/halo/client/1'],
+      ['halo-client:1'],
+      ['/m'],
+      ['/'],
+    ])('drops a stored value that no longer validates (%j) and still signs in', async (r) => {
+      const m = make(signedIn);
+      const out = await finish(m, { ...(await begin(m)), r });
+      expect(out).toMatchObject({ ok: true, kind: 'login' });
+      expect(out).not.toHaveProperty('returnTo');
+    });
+
+    it.each([[{ kind: 'client', id: '1' }], [{ url: 'https://evil.example' }], [null], [[RET]], [1]])(
+      'refuses a flow whose stored value is not text (%j)',
+      async (r) => {
+        const m = make(signedIn);
+        expect(await finish(m, { ...(await begin(m)), r })).toEqual({ ok: false, code: 'expired' });
+        expect(m.auth.issueSession).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each([
+      ['the provider answers with an error', { idpError: 'access_denied' }, { code: 'not_allowed' }],
+      ['the state is wrong', { state: 'wrong' }, { code: 'failed', keepFlow: true }],
+      ['there is no code', { code: undefined }, { code: 'failed' }],
+    ])('carries only the validated path, for a retry, when %s', async (_n, over, expected) => {
+      const m = make(signedIn);
+      expect(await finish(m, await begin(m), over)).toEqual({ ok: false, ...expected, returnTo: RET });
+      const unsafe = { ...(await begin(m)), r: 'https://evil.example' };
+      expect(await finish(m, unsafe, over)).toEqual({ ok: false, ...expected });
+    });
+
+    it('expires with the flow', async () => {
+      const m = make(signedIn);
+      const flow = { ...(await begin(m)), t: Date.now() - 10 * 60 * 1000 - 1 };
+      expect(await finish(m, flow)).toEqual({ ok: false, code: 'expired' });
+    });
+
+    it('is not stored by, or returned from, a step-up or a link', async () => {
+      const m = make({ stepUpIdentity: { userId: 'u-1' }, claims: { authTime: Math.floor(Date.now() / 1000) } });
+      const who = { userId: 'u-1', sessionId: 's-1' };
+      const stepUp = JSON.parse((await m.svc.begin(who, RET)).flowCookie) as Row;
+      expect(stepUp).not.toHaveProperty('r');
+      const link = JSON.parse((await m.svc.beginLink(who)).flowCookie) as Row;
+      expect(link).not.toHaveProperty('r');
+      expect(await finish(m, { ...stepUp, r: RET })).toEqual({ ok: true, kind: 'stepup' });
+      expect(await finish(m, { ...link, r: RET })).not.toHaveProperty('returnTo');
+    });
+  });
+
+  describe('return to a Halo link: browser round trip through the controller', () => {
+    const KEY = 'a-signing-key-for-this-test-only';
+    const COOKIE = '__Host-ws_sso_flow';
+    const APP = 'https://wiki.example.test';
+    const NEXT = '&next=%2Fadmin%2Fgo%2Fhalo%2Fclient%2F123';
+
+    /** cookie-signature's format: `value.base64(hmac-sha256)` without padding. */
+    const signCookie = (value: string) =>
+      `s:${value}.${createHmac('sha256', KEY).update(value).digest('base64').replace(/=+$/, '')}`;
+
+    /** A browser and the API: cookies are signed and read back as cookie-parser does. */
+    function browser(opts: Opts = {}) {
+      const m = make({ linked: { id: 'i-1', user: USER }, ...opts });
+      m.auth.issueSession.mockImplementation(async () => ({
+        result: { ...m.login, preferences: { uiTheme: 'dark', uiAccent: 'lime' } } as never,
+        sessionId: 's-new',
+        mfaChallengeRequired: false,
+        mfaSetupRequired: false,
+      }));
+      const env = {
+        values: { APP_URL: APP, SESSION_COOKIE_NAME: 'ws_session', SESSION_MAX_AGE_DAYS: 30, ACCESS_TOKEN_TTL_MIN: 15 },
+      } as unknown as EnvService;
+      const controller = new SsoController(m.svc, env, { issue: () => 'csrf' } as never);
+      const jar = new Map<string, string>();
+      const respond = () => {
+        let location = '';
+        const res = {
+          cookie: (name: string, value: string) => void jar.set(name, signCookie(value)),
+          clearCookie: (name: string) => void jar.delete(name),
+          redirect: (_s: number, to: string) => void (location = to),
+        } as unknown as Response;
+        return { res, location: () => location };
+      };
+      return {
+        m,
+        jar,
+        async login(next?: unknown) {
+          const r = respond();
+          await controller.login(next, r.res);
+          return r.location();
+        },
+        async callback(over: { state?: string; idpError?: string } = {}) {
+          const raw = jar.get(COOKIE);
+          const value = raw === undefined ? undefined : cookieParser.signedCookie(raw, KEY);
+          const state =
+            over.state ?? (typeof value === 'string' ? (JSON.parse(value) as { s: string }).s : 'no-flow');
+          const r = respond();
+          const req = { signedCookies: { [COOKIE]: value }, cookies: {}, headers: {}, ip: META.ip } as unknown as Request;
+          await controller.callback(CODE, state, over.idpError, req, r.res);
+          return r.location();
+        },
+      };
+    }
+
+    it('goes back to the Halo link, once', async () => {
+      const b = browser();
+      expect(await b.login('/admin/go/halo/client/123')).toBe('https://login.example.test/authorize?x=1');
+      expect(await b.callback()).toBe(`${APP}/admin/go/halo/client/123`);
+      // The flow is spent: a second callback has nothing to return to.
+      expect(await b.callback()).toBe(`${APP}/login?sso_error=expired`);
+    });
+
+    it.each([
+      ['mfaChallengeRequired', '/mfa/challenge'],
+      ['mfaSetupRequired', '/mfa/setup'],
+    ])('takes it through %s', async (flag, page) => {
+      const b = browser();
+      const issued = await b.m.auth.issueSession({}, { idpMfa: true });
+      b.m.auth.issueSession.mockImplementation(async () => ({ ...issued, [flag]: true }));
+      await b.login('/admin/go/halo/user/42');
+      expect(await b.callback()).toBe(`${APP}${page}?next=%2Fadmin%2Fgo%2Fhalo%2Fuser%2F42`);
+    });
+
+    it.each([
+      [undefined],
+      ['garbage'],
+      ['https://evil.example'],
+      ['//evil.example/admin/go/halo/client/1'],
+      ['halo-client:1'],
+      [['/admin/go/halo/client/1', '/admin/go/halo/client/1']],
+      ['%2Fadmin%2Fgo%2Fhalo%2Fclient%2F1'],
+    ])('goes home with the return %j', async (next) => {
+      const b = browser();
+      await b.login(next);
+      expect(await b.callback()).toBe(`${APP}/`);
+    });
+
+    it('a later sign-in without a return does not inherit an earlier one', async () => {
+      const b = browser();
+      await b.login('/admin/go/halo/client/123');
+      await b.login();
+      expect(await b.callback()).toBe(`${APP}/`);
+    });
+
+    it('a flow cookie changed in the browser is refused, not followed', async () => {
+      const b = browser();
+      await b.login('/admin/go/halo/client/123');
+      const changed = b.jar.get(COOKIE)!.replace('/client/123', '/client/124');
+      expect(changed).not.toBe(b.jar.get(COOKIE));
+      b.jar.set(COOKIE, changed);
+      expect(await b.callback()).toBe(`${APP}/login?sso_error=expired`);
+      expect(b.m.auth.issueSession).not.toHaveBeenCalled();
+    });
+
+    it('a provider error goes to the login page, with the validated path for a retry', async () => {
+      const b = browser();
+      await b.login('/admin/go/halo/client/123');
+      expect(await b.callback({ idpError: 'access_denied' })).toBe(`${APP}/login?sso_error=not_allowed${NEXT}`);
     });
   });
 
