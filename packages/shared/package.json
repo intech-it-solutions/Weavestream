@@ -36,10 +36,12 @@
   "devDependencies": {
     "@types/jest": "^30.0.0",
     "@types/node": "^24.0.0",
+    "@types/sanitize-html": "2.16.2",
     "css-tree": "3.2.1",
     "dompurify": "3.4.17",
     "jest": "^30.5.2",
     "jest-environment-jsdom": "^30.5.2",
+    "sanitize-html": "2.18.2",
     "ts-jest": "^29.4.14",
     "typescript": "^5.9.0"
   }

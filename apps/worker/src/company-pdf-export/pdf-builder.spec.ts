@@ -6,6 +6,7 @@ import {
   pdfEmbedSizeBlockReason,
   pdfSafeUserText,
   richTextToPlaintext,
+  htmlArticleBlocks,
 } from './pdf-builder.js';
 import { fenceInfoLanguage, isMermaidLanguage } from '@weavestream/shared';
 import { createHash } from 'node:crypto';
@@ -174,6 +175,20 @@ describe('PDF export formatting helpers', () => {
     );
   });
 
+});
+
+describe('htmlArticleBlocks', () => {
+  it('turns sanitised html into plain paragraphs without markdown parsing', () => {
+    expect(htmlArticleBlocks('<h2>Title</h2><p># literal <b>bold</b></p><ul><li>| pipe</li></ul>')).toEqual([
+      { kind: 'paragraph', runs: [{ text: 'Title' }] },
+      { kind: 'paragraph', runs: [{ text: '# literal bold' }] },
+      { kind: 'paragraph', runs: [{ text: '| pipe' }] },
+    ]);
+  });
+
+  it('returns no blocks for an empty body', () => {
+    expect(htmlArticleBlocks(null)).toEqual([]);
+  });
 });
 
 describe('parseMarkdownBlocks', () => {
@@ -508,6 +523,26 @@ describe('standalone reconstruction dossier PDF', () => {
     const continuedAt = text.indexOf('Articles (continued)');
     expect(continuedAt).toBeGreaterThan(text.indexOf('Alpha body.'));
     expect(continuedAt).toBeLessThan(text.indexOf('Second Runbook'));
+  });
+
+  itWithPdfTools('renders an html article as plain text paragraphs', async () => {
+    const base = companyPdfTestFixture();
+    const data = companyPdfTestFixture({
+      articles: [
+        {
+          ...base.articles[0]!,
+          title: 'Html Runbook',
+          editorMode: 'html',
+          markdownSource: null,
+          htmlSource: '<h2>HTML-HEADING</h2><p># not-a-heading <strong>HTML-BODY</strong></p>',
+          contentPlaintext: null,
+        },
+      ],
+    });
+    const text = extractPdfText(await buildCompanyExportPdf(data));
+    expect(text).toContain('HTML-HEADING');
+    expect(text).toContain('# not-a-heading HTML-BODY');
+    expect(text).not.toContain('<strong>');
   });
 
   itWithPdfTools('truncates oversized table headers without stalling the worker', async () => {

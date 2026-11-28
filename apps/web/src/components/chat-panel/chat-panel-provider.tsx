@@ -34,7 +34,7 @@ import { streamChatMessage, type ChatStreamMeta } from '../../lib/chat-stream';
 // `applyArticleTextEdits` runs against byte-for-byte. The client
 // turndown converter (lib/article-format) diverges on bullet lists,
 // italics, and horizontal rules, which broke exact-match patches (F1).
-import { tiptapDocToMarkdown } from '@weavestream/shared';
+import { htmlToPlaintext, tiptapDocToMarkdown } from '@weavestream/shared';
 import { assetToMarkdown } from '../../lib/asset-format';
 import { domainToMarkdown } from '../../lib/domain-format';
 import { randomClientId } from '@weavestream/shared/browser';
@@ -148,9 +148,15 @@ export type ChatArticlePageContext = {
    * form/view surface uses it to sync its own local React state to
    * the freshly-persisted body so the user sees the change without
    * needing a hard reload. Receives the body fields the LLM proposed
-   * (those are what landed on disk).
+   * (those are what landed on disk). `bodyKind` says how the body
+   * landed: a `patch` keeps an html article in html mode (the text is
+   * its HTML source), a `rewrite` always saves Markdown.
    */
-  onAfterAiApply?: (changes: { markdown?: string; title?: string }) => void;
+  onAfterAiApply?: (changes: {
+    markdown?: string;
+    title?: string;
+    bodyKind?: 'patch' | 'rewrite';
+  }) => void;
 };
 
 type ChatAssetPageContext = {
@@ -1629,6 +1635,10 @@ async function fetchArticleAsMarkdown(
   try {
     if (a.editorMode === 'markdown') {
       markdown = a.markdownSource ?? '';
+    } else if (a.editorMode === 'html') {
+      // Visible text only, never markup (prompt-injection channel); see
+      // ArticleChatContext.
+      markdown = a.htmlSource ? htmlToPlaintext(a.htmlSource) : (a.contentPlaintext ?? '');
     } else if (a.content) {
       markdown = tiptapDocToMarkdown(a.content);
     }

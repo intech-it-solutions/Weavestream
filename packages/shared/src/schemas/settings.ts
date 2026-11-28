@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { articleEditorModeSchema } from './article.js';
+import { articleDefaultEditorModeSchema } from './article.js';
 import { passwordGeneratorDefaultsSchema } from './password-generator.js';
 
 /**
@@ -66,7 +66,7 @@ export const systemSettingsSchema = z.object({
   tenantTermPossessive: z.string().min(1).max(40).nullable(),
   passwordGeneratorDefaults: passwordGeneratorDefaultsSchema,
   articleAutosaveEnabled: z.boolean(),
-  articleDefaultEditorMode: articleEditorModeSchema,
+  articleDefaultEditorMode: articleDefaultEditorModeSchema,
   apiKeysEnabled: z.boolean(),
   mcpRemoteEnabled: z.boolean(),
   passwordShareLinksEnabled: z.boolean(),
@@ -90,7 +90,7 @@ export const updateSettingsSchema = z
       .optional(),
     passwordGeneratorDefaults: passwordGeneratorDefaultsSchema.optional(),
     articleAutosaveEnabled: z.boolean().optional(),
-    articleDefaultEditorMode: articleEditorModeSchema.optional(),
+    articleDefaultEditorMode: articleDefaultEditorModeSchema.optional(),
   })
   .refine((v) => Object.keys(v).length > 0, 'At least one field must be provided');
 

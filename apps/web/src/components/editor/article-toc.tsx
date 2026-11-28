@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { ARTICLE_HTML_HEADING_ID_PREFIX } from '@weavestream/shared';
 
 /**
  * Right rail of the admin article read view.
@@ -16,6 +17,14 @@ import { useEffect, useState } from 'react';
  *      a pragmatic stand-in for the design's "Authors" card; once we add
  *      real revision history it can be swapped for per-author edit
  *      counts without changing any layout around it.
+ *
+ * html-mode articles render inside the same `.sd-richtext-view` class
+ * (`HtmlView`), so they get a table of contents too; their authored
+ * heading ids arrive already namespaced (`ws-h-…`) by the sanitizer and
+ * are used as-is, so in-article `#…` links and this list agree. Ids this
+ * component GENERATES carry the same `ws-h-` prefix (`tocHeadingId`), so
+ * no heading text can ever produce an id that collides with an app
+ * element or a global name (DOM clobbering).
  *
  * The headings list re-scans when the article content changes (we key
  * the effect on the article id + updated timestamp passed in).
@@ -65,13 +74,7 @@ export function ArticleToc({
         if (!text) return;
         let id = el.id;
         if (!id) {
-          id = slugify(text);
-          let n = 2;
-          let candidate = id;
-          while (usedIds.has(candidate)) {
-            candidate = `${id}-${n++}`;
-          }
-          id = candidate;
+          id = tocHeadingId(text, usedIds);
           el.id = id;
         }
         usedIds.add(id);
@@ -208,6 +211,17 @@ function SectionLabel({ children }: { children: React.ReactNode }) {
       {children}
     </div>
   );
+}
+
+/** A generated, de-duplicated, always `ws-h-`-prefixed heading id. */
+export function tocHeadingId(text: string, used: ReadonlySet<string>): string {
+  const base = `${ARTICLE_HTML_HEADING_ID_PREFIX}${slugify(text)}`;
+  let n = 2;
+  let candidate = base;
+  while (used.has(candidate)) {
+    candidate = `${base}-${n++}`;
+  }
+  return candidate;
 }
 
 function slugify(s: string): string {

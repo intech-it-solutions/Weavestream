@@ -347,6 +347,9 @@ export class IntegrationCompletenessService {
     for (const article of articles) {
       if (!scopedArticleIdSet.has(article.id)) continue;
       const record = recordByArticle.get(article.id);
+      // Managed regions only ever exist in Markdown bodies (the writer
+      // refuses to bind a non-markdown target). Tiptap and html articles
+      // fall back to their plaintext, which can only count as manual text.
       const markdown = article.markdownSource ?? article.contentPlaintext ?? '';
       const { managed, manual: manualText } = splitManaged(markdown);
       const resourceKey = jsonObject(record?.provenance)['resourceKey'];

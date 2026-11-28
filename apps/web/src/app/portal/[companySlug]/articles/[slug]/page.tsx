@@ -6,6 +6,7 @@ import { FormattedDateTime } from '../../../../../lib/timezone-context';
 import { TopBar } from '../../../../../components/shell/top-bar';
 import { Tag } from '../../../../../components/ui';
 import { ArticleBody } from '../../../../../components/editor/article-body';
+import { HeadingAnchorFallback } from '../../../../../components/editor/heading-anchor-fallback';
 import { AttachmentsPanel } from '../../../../../components/upload/attachments-panel';
 
 /**
@@ -81,6 +82,7 @@ export default async function PortalArticleReadPage({
               editorMode={article.editorMode}
               content={article.content}
               markdownSource={article.markdownSource}
+              htmlSource={article.htmlSource}
               isAdmin={false}
               portalSlugByCompanyId={Object.fromEntries([
                 ...me.memberships.map((m) => [m.company.id, m.company.slug]),
@@ -88,6 +90,7 @@ export default async function PortalArticleReadPage({
               ])}
               fallbackCompanyId={company.id}
             />
+            <HeadingAnchorFallback articleId={article.id} />
           </article>
         </div>
         <aside

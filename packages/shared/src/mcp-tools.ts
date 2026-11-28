@@ -371,10 +371,12 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = [
 
   defineTool({
     name: 'get_article',
-    description: 'Get one article (Markdown or rich-text body).',
+    description:
+      'Get one article. Markdown and rich-text bodies are returned as stored; an HTML article returns its visible text only (contentPlaintext), never its HTML source.',
     access: 'read',
     inputSchema: { companyId, articleId: id },
-    run: (api, a) => api.request('GET', `/companies/${a.companyId}/articles/${a.articleId}`),
+    run: async (api, a) =>
+      withoutArticleHtmlSource(await api.request('GET', `/companies/${a.companyId}/articles/${a.articleId}`)),
   }),
 
   defineTool({
@@ -400,7 +402,8 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = [
 
   defineTool({
     name: 'update_article',
-    description: "Update an article's title and/or Markdown body (switches it to Markdown).",
+    description:
+      "Update an article's title and/or Markdown body (switches a rich-text article to Markdown). Refused for HTML articles: those are edited in the Weavestream app.",
     access: 'write',
     inputSchema: {
       companyId,
@@ -410,7 +413,12 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = [
     },
     run: (api, { companyId: c, articleId, ...body }) =>
       api.request('PATCH', `/companies/${c}/articles/${articleId}`, {
-        body: body.markdownSource !== undefined ? { ...body, editorMode: 'markdown' } : body,
+        // `rejectIfHtml`: the API refuses to convert a stored html
+        // article, so an agent can never flatten one to Markdown (L5).
+        body:
+          body.markdownSource !== undefined
+            ? { ...body, editorMode: 'markdown', rejectIfHtml: true }
+            : body,
       }),
   }),
 ];
@@ -449,6 +457,20 @@ export function registerTools(
  * may be shared with a script. They never go to a model: anything a tool
  * returns lands in the provider's context and in transcripts on disk.
  */
+/**
+ * An html article's source is HTML an author (or an import) wrote; the
+ * model only needs its words. Drop `htmlSource` and keep
+ * `contentPlaintext` (the server's text extraction, visible text only),
+ * so no markup or hidden attribute text reaches the agent (M1).
+ */
+export function withoutArticleHtmlSource(data: unknown): unknown {
+  if (data && typeof data === 'object' && !Array.isArray(data) && 'htmlSource' in data) {
+    const { htmlSource: _html, ...rest } = data as Record<string, unknown>;
+    return rest;
+  }
+  return data;
+}
+
 export function withoutVaultNotes(data: unknown): unknown {
   if (data && typeof data === 'object' && !Array.isArray(data) && 'notes' in data) {
     const { notes: _notes, ...rest } = data as Record<string, unknown>;

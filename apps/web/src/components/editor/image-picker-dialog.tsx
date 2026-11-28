@@ -57,6 +57,8 @@ type Props = {
   companyId: string;
   currentBody: string;
   onPick: (markdown: string) => void;
+  /** Snippet syntax handed to `onPick`: Markdown (default) or an HTML `<img>`. */
+  format?: 'markdown' | 'html';
 };
 
 const UPLOAD_URL_RE =
@@ -85,13 +87,25 @@ function buildMarkdown(companyId: string, row: { id: string; filename: string })
   return `![${safeAlt}](${buildEmbedUrl(companyId, row.id)})`;
 }
 
+/** Attribute-escaped `<img>` for the html editor; the URL is ours (ids only). */
+function buildHtml(companyId: string, row: { id: string; filename: string }): string {
+  const alt = row.filename
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+  return `<img src="${buildEmbedUrl(companyId, row.id)}" alt="${alt}">`;
+}
+
 export function ImagePickerDialog({
   open,
   onClose,
   companyId,
   currentBody,
   onPick,
+  format = 'markdown',
 }: Props) {
+  const buildSnippet = format === 'html' ? buildHtml : buildMarkdown;
   const [tab, setTab] = useState<Tab>('upload');
   const toast = useToast();
 
@@ -120,7 +134,7 @@ export function ImagePickerDialog({
           <UploadTab
             companyId={companyId}
             onUploaded={(row) => {
-              onPick(buildMarkdown(companyId, row));
+              onPick(buildSnippet(companyId, row));
             }}
           />
         )}
@@ -128,7 +142,7 @@ export function ImagePickerDialog({
           <ArticleTab
             companyId={companyId}
             currentBody={currentBody}
-            onPick={(row) => onPick(buildMarkdown(companyId, row))}
+            onPick={(row) => onPick(buildSnippet(companyId, row))}
             onCopy={async (row) => {
               const ok = await copyToClipboard(buildEmbedUrl(companyId, row.id));
               toast.push(ok ? 'URL copied' : 'Clipboard unavailable', ok ? 'ok' : 'danger');
@@ -138,7 +152,7 @@ export function ImagePickerDialog({
         {tab === 'library' && (
           <LibraryTab
             companyId={companyId}
-            onPick={(row) => onPick(buildMarkdown(companyId, row))}
+            onPick={(row) => onPick(buildSnippet(companyId, row))}
             onCopy={async (row) => {
               const ok = await copyToClipboard(buildEmbedUrl(companyId, row.id));
               toast.push(ok ? 'URL copied' : 'Clipboard unavailable', ok ? 'ok' : 'danger');

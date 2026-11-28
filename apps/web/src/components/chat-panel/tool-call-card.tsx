@@ -298,6 +298,7 @@ export function ToolCallCard({
           : parsed
             ? { markdown: parsed.body }
             : {}),
+        bodyKind: isPatch ? 'patch' : 'rewrite',
         ...(resolvedTitle !== undefined ? { title: resolvedTitle } : {}),
       });
       router.refresh();

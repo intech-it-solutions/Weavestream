@@ -199,14 +199,19 @@ export function isRewriteTargetHallucinated(input: {
 
 /**
  * The one branch both clients need when a fetched article becomes a
- * diff base: markdown from whichever column the editor mode populates
+ * diff base: the text from whichever column the editor mode populates
  * (mirroring the server-side apply path exactly, so the previewed text
  * IS the text edits run against), plus the rich-text flag that drives
  * the "applying converts this article to Markdown" warning.
+ *
+ * `html` articles are patched as HTML source and STAY html (the server
+ * re-sanitises the result on write), so they never carry that warning.
+ * The diff preview shows the source as text; it is never rendered.
  */
 export function proposalBaseFromArticle(article: {
   editorMode: string;
   markdownSource: string | null;
+  htmlSource?: string | null;
   content?: unknown;
   revision: number;
 }): { markdown: string; revision: number; isRichText: boolean } {
@@ -214,9 +219,11 @@ export function proposalBaseFromArticle(article: {
     markdown:
       article.editorMode === 'markdown'
         ? (article.markdownSource ?? '')
-        : tiptapDocToMarkdown(article.content),
+        : article.editorMode === 'html'
+          ? (article.htmlSource ?? '')
+          : tiptapDocToMarkdown(article.content),
     revision: article.revision,
-    isRichText: article.editorMode !== 'markdown',
+    isRichText: article.editorMode === 'tiptap',
   };
 }
 

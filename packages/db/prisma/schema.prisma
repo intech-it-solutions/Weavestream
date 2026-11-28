@@ -910,11 +910,14 @@ model Article {
   folderId         String?   @map("folder_id") @db.Uuid
   title            String
   slug             String
+  /// `tiptap` | `markdown` | `html`. Exactly one body column is set, matching it.
   editorMode       String    @default("tiptap") @map("editor_mode")
-  /// Tiptap/ProseMirror JSON; null when `editorMode` is `markdown`.
+  /// Tiptap/ProseMirror JSON; null unless `editorMode` is `tiptap`.
   content          Json?
-  /// Raw Markdown; null when `editorMode` is `tiptap`.
+  /// Raw Markdown; null unless `editorMode` is `markdown`.
   markdownSource   String?   @map("markdown_source")
+  /// Server-sanitised HTML (shared allowlist); null unless `editorMode` is `html`.
+  htmlSource       String?   @map("html_source")
   contentPlaintext String    @map("content_plaintext")
   /// Legacy caller-suppliable excerpt (accepted by the write schema,
   /// preserved on write) — but NEVER served: read paths re-derive or use
@@ -997,10 +1000,12 @@ model ArticleVersion {
   folderId         String?  @map("folder_id") @db.Uuid
   visibleToClients Boolean  @map("visible_to_clients")
   editorMode       String   @map("editor_mode")
-  /// Tiptap/ProseMirror JSON snapshot; null when `editorMode` is `markdown`.
+  /// Tiptap/ProseMirror JSON snapshot; null unless `editorMode` is `tiptap`.
   content          Json?
-  /// Raw Markdown snapshot; null when `editorMode` is `tiptap`.
+  /// Raw Markdown snapshot; null unless `editorMode` is `markdown`.
   markdownSource   String?  @map("markdown_source")
+  /// Server-sanitised HTML snapshot; null unless `editorMode` is `html`.
+  htmlSource       String?  @map("html_source")
   contentPlaintext String   @map("content_plaintext")
   excerpt          String?
   changedFields    String[] @default([]) @map("changed_fields")

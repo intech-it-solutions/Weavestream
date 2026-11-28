@@ -20,6 +20,7 @@ import {
   ARTICLE_CREATE_RECOVERY_PENDING_CODE,
   createArticleToolInputSchema,
   MAX_ARTICLE_PATCH_CHARS,
+  MAX_HTML_SOURCE,
   MAX_MARKDOWN_SOURCE,
   patchArticleToolInputSchema,
   rawArticlePatchPayloadChars,
@@ -312,22 +313,37 @@ export class ChatToolCallService {
     const input: UpdateArticleInput = {};
     if (titleChanged) input.title = args.title;
     if (args.edits !== undefined) {
+      // html articles are patched as HTML source and stay html. The
+      // model only ever saw the visible text (get_article returns
+      // `htmlToPlaintext`), so an edit applies when its old_text is one
+      // verbatim text run in the source and otherwise fails safely. The
+      // patched text is model output (untrusted, §7) and goes back
+      // through `ArticlesService.update`, whose html branch runs the
+      // limit pre-scan and the server sanitizer before anything is stored.
+      const isHtml = article.editorMode === 'html';
       const currentMarkdown =
         article.editorMode === 'markdown'
           ? (article.markdownSource ?? '')
-          : tiptapDocToMarkdown(article.content);
+          : isHtml
+            ? (article.htmlSource ?? '')
+            : tiptapDocToMarkdown(article.content);
       const patched = applyArticleTextEdits(currentMarkdown, args.edits);
       if (!patched.ok) {
         throw new ArticlePatchApplyError(patched.code, patched.editIndex);
       }
-      if (patched.markdown.length > MAX_MARKDOWN_SOURCE) {
+      if (patched.markdown.length > (isHtml ? MAX_HTML_SOURCE : MAX_MARKDOWN_SOURCE)) {
         throw new BadRequestException('The edited article is too large.');
       }
       if (patched.markdown === currentMarkdown && !titleChanged) {
         throw new BadRequestException('Tool call did not change the article.');
       }
-      input.editorMode = 'markdown';
-      input.markdownSource = patched.markdown;
+      if (isHtml) {
+        input.editorMode = 'html';
+        input.htmlSource = patched.markdown;
+      } else {
+        input.editorMode = 'markdown';
+        input.markdownSource = patched.markdown;
+      }
     }
     if (args.edits === undefined && !titleChanged) {
       throw new BadRequestException('Tool call did not change the article.');
@@ -412,6 +428,9 @@ export class ChatToolCallService {
         ? {
             editorMode: 'markdown' as const,
             markdownSource: parsed.body,
+            // A full Markdown rewrite must never convert an html article
+            // (L5); ArticlesService refuses it. patch_article stays allowed.
+            rejectIfHtml: true as const,
           }
         : {}),
     };

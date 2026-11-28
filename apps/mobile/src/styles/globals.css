@@ -172,6 +172,19 @@
   .m-prose p {
     margin: 0 0 0.9em;
   }
+  /* Article html mode: author markup is contained to its own box (no
+   * painting over the screen) and scrolls sideways when wide. */
+  .m-html {
+    contain: content;
+    overflow: auto;
+  }
+  .m-html img,
+  .m-html iframe {
+    max-width: 100%;
+  }
+  .m-html img {
+    height: auto;
+  }
   .m-prose > :first-child {
     margin-top: 0;
   }

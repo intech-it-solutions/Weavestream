@@ -29,6 +29,7 @@ export function makeArticle(over: Partial<ArticleDetail> = {}): ArticleDetail {
       ],
     },
     markdownSource: null,
+    htmlSource: null,
     contentPlaintext: 'Core switch first, then the APs.',
     excerpt: 'Core switch first, then the APs.',
     visibleToClients: true,
@@ -56,6 +57,20 @@ export function makeMarkdownArticle(over: Partial<ArticleDetail> = {}): ArticleD
     markdownSource: '# Checklist\n\n- [x] snapshot config\n- [ ] apply change',
     contentPlaintext: 'Checklist snapshot config apply change',
     excerpt: 'Checklist',
+    ...over,
+  });
+}
+
+export function makeHtmlArticle(over: Partial<ArticleDetail> = {}): ArticleDetail {
+  return makeArticle({
+    id: 'a0000000-0000-4000-8000-0000000000a3',
+    title: 'Rack layout',
+    slug: 'rack-layout',
+    editorMode: 'html',
+    content: null,
+    htmlSource: '<h2 id="ws-h-top">Top of rack</h2><p>Patch panel <strong>first</strong>.</p>',
+    contentPlaintext: 'Top of rack\nPatch panel first.',
+    excerpt: 'Top of rack',
     ...over,
   });
 }

@@ -17,6 +17,7 @@ import { companyCrumbs } from '../../../../../../lib/company-crumbs';
 import { getEffectiveTimezone } from '../../../../../../lib/date-format';
 import { formatDateTime } from '@weavestream/shared';
 import { ArticleBody } from '../../../../../../components/editor/article-body';
+import { HeadingAnchorFallback } from '../../../../../../components/editor/heading-anchor-fallback';
 import { ArticleChatContext } from '../../../../../../components/editor/article-chat-context';
 import { ArticleSideNavColumn } from '../../../../../../components/editor/article-side-nav-column';
 import { ArticleToc } from '../../../../../../components/editor/article-toc';
@@ -67,6 +68,7 @@ export default async function ArticleReadPage({
         editorMode={article.editorMode}
         content={article.content}
         markdownSource={article.markdownSource}
+        htmlSource={article.htmlSource}
         revision={article.revision}
       />
       <TopBar
@@ -158,9 +160,11 @@ export default async function ArticleReadPage({
               editorMode={article.editorMode}
               content={article.content}
               markdownSource={article.markdownSource}
+              htmlSource={article.htmlSource}
               isAdmin
               fallbackCompanyId={companyId}
             />
+            <HeadingAnchorFallback articleId={article.id} />
           </article>
         </div>
 

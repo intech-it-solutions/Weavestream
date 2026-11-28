@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import {
   fenceInfoLanguage,
+  htmlToPlaintext,
   isMermaidLanguage,
   MAX_IMAGE_DECODE_PIXELS,
   MERMAID_LANGUAGE,
@@ -1626,19 +1627,38 @@ function articleMarkdown(
   return article.markdownSource ?? article.contentPlaintext ?? '';
 }
 
+/**
+ * html-mode articles in the PDF: one plain paragraph per block of the
+ * (server-sanitised) HTML's visible text. PDFKit has no HTML renderer,
+ * and feeding the text through `parseMarkdownBlocks` would let a line
+ * that happens to start with `#` or `|` turn into a heading or table, so
+ * the blocks are built directly. Formatting, tables and images of html
+ * articles are therefore not reproduced in the PDF — only their text.
+ */
+export function htmlArticleBlocks(html: string | null): MarkdownBlock[] {
+  return htmlToPlaintext(html ?? '')
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0)
+    .map((text) => ({ kind: 'paragraph' as const, runs: [{ text }] }));
+}
+
 function renderArticleBody(
   doc: PDFKit.PDFDocument,
   article: ExportArticle,
   sectionTitle: string,
 ): void {
-  const markdown = articleMarkdown(article);
-  if (!markdown.trim()) return;
+  const blocks =
+    article.editorMode === 'html'
+      ? htmlArticleBlocks(article.htmlSource)
+      : parseMarkdownBlocks(articleMarkdown(article));
+  if (blocks.length === 0) return;
   const imagesById = new Map(
     article.images.map((image) => [image.uploadId.toLowerCase(), image]),
   );
   renderMarkdownBlocks(
     doc,
-    parseMarkdownBlocks(markdown),
+    blocks,
     imagesById,
     MARGIN_X,
     CONTENT_WIDTH,

@@ -2,7 +2,7 @@ import { cache } from 'react';
 import type {
   AiSettings,
   AlertConfig,
-  ArticleEditorMode,
+  ArticleDefaultEditorMode,
   EmailSettings,
   SsoSettings,
   IntegrationPriorityDto,
@@ -33,7 +33,7 @@ export type Settings = {
    * server-side from `SystemSetting.articleDefaultEditorMode` and
    * piped into `ArticleForm` via the create-page server component.
    */
-  articleDefaultEditorMode: ArticleEditorMode;
+  articleDefaultEditorMode: ArticleDefaultEditorMode;
   /** Instance-wide API key switch. Changed only via `PUT /settings/api-keys`. */
   apiKeysEnabled: boolean;
   /** Instance-wide password share/request link switch. Changed only via `PUT /settings/password-share-links`. */

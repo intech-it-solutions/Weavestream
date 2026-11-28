@@ -9,8 +9,10 @@ import {
   // body for the AI chat, so what the model sees matches the patch
   // preview and server apply byte-for-byte (F1). The client turndown
   // converter below stays for the user-facing editor mode switch.
+  htmlToPlaintext,
   tiptapDocToMarkdown as tiptapDocToSharedMarkdown,
   type ArticleEditorMode,
+  type ArticleHtmlSanitizationReport as HtmlSanitizationReport,
   problemMessage,
 } from '@weavestream/shared';
 import { apiFetch } from '../../../../../lib/api';
@@ -43,7 +45,14 @@ import { useTerm } from '../../../../../lib/term-context';
 import { companyCrumbs } from '../../../../../lib/company-crumbs';
 import { useIsMobile } from '../../../../../lib/hooks/use-is-mobile';
 import { NARROW_DESKTOP_PX } from '../../../../../lib/breakpoints';
-import { markdownToTiptapDoc, tiptapDocToMarkdown } from '../../../../../lib/article-format';
+import {
+  htmlToMarkdown,
+  htmlToTiptapDoc,
+  markdownToHtml,
+  markdownToTiptapDoc,
+  tiptapDocToHtml,
+  tiptapDocToMarkdown,
+} from '../../../../../lib/article-format';
 import { useArticleArchive } from './article-actions';
 
 /**
@@ -112,9 +121,14 @@ export function ArticleForm({
   );
   const [markdownView, setMarkdownView] = useState<MarkdownViewMode>('edit');
   const [doc, setDoc] = useState<unknown>(
-    article?.editorMode === 'markdown' ? emptyTiptap : (article?.content ?? emptyTiptap),
+    article?.editorMode === 'tiptap' || !article
+      ? (article?.content ?? emptyTiptap)
+      : emptyTiptap,
   );
   const [markdownSource, setMarkdownSource] = useState(article?.markdownSource ?? '');
+  // `html` mode body. Only ever the server-sanitised HTML once saved; the
+  // preview re-sanitises what is typed before rendering it.
+  const [htmlSource, setHtmlSource] = useState(article?.htmlSource ?? '');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [lastSavedAt, setLastSavedAt] = useState<Date | null>(
@@ -193,10 +207,15 @@ export function ArticleForm({
   docRef.current = doc;
   const markdownRef = useRef(markdownSource);
   markdownRef.current = markdownSource;
+  const htmlRef = useRef(htmlSource);
+  htmlRef.current = htmlSource;
   const editorModeRef = useRef(editorMode);
   editorModeRef.current = editorMode;
   const getEditorMarkdown = useCallback((): string => {
     if (editorModeRef.current === 'markdown') return markdownRef.current ?? '';
+    // html articles: the AI reads only the visible text, never markup
+    // (hidden text and attributes are a prompt-injection channel).
+    if (editorModeRef.current === 'html') return htmlToPlaintext(htmlRef.current ?? '');
     try {
       // SHARED converter (not the client turndown one): the AI chat reads
       // this, and its patch old_text must match the shared-walker base the
@@ -232,11 +251,18 @@ export function ArticleForm({
    * `router.refresh()` then picks up server-derived fields (slug,
    * plaintext, updatedBy, etc.).
    */
-  const onAfterAiApply = useCallback((changes: { markdown?: string; title?: string }) => {
+  const onAfterAiApply = useCallback(
+    (changes: { markdown?: string; title?: string; bodyKind?: 'patch' | 'rewrite' }) => {
     if (typeof changes.title === 'string') setTitle(changes.title);
     if (typeof changes.markdown === 'string') {
-      setEditorMode('markdown');
-      setMarkdownSource(changes.markdown);
+      if (editorModeRef.current === 'html' && changes.bodyKind === 'patch') {
+        // A patch on an html article stays html (the server re-sanitised
+        // it on apply; the refresh below picks up the stored version).
+        setHtmlSource(changes.markdown);
+      } else {
+        setEditorMode('markdown');
+        setMarkdownSource(changes.markdown);
+      }
       setFormatSwitchPending(false);
       setError(null);
     }
@@ -251,7 +277,9 @@ export function ArticleForm({
     // see the response — the basis is unknowable until the page data
     // refreshes, so stop claiming one.
     revisionRef.current = null;
-  }, [setDirty]);
+  },
+    [setDirty],
+  );
   useChatPageContext({
     companyId,
     articleId: article?.id ?? null,
@@ -287,6 +315,7 @@ export function ArticleForm({
     editorMode,
     doc,
     markdownSource,
+    htmlSource,
     dirty,
     formatSwitchPending,
     mode,
@@ -316,6 +345,7 @@ export function ArticleForm({
 
   function canAutosaveBody(): boolean {
     if (editorMode === 'markdown' && !markdownSource.trim()) return false;
+    if (editorMode === 'html' && !htmlSource.trim()) return false;
     return true;
   }
 
@@ -351,6 +381,11 @@ export function ArticleForm({
     };
     if (editorMode === 'tiptap') {
       return { ...base, editorMode: 'tiptap' as const, content: doc };
+    }
+    if (editorMode === 'html') {
+      // Sent as typed: the server sanitises it and reports what it removed.
+      if (!htmlSource.trim()) return null;
+      return { ...base, editorMode: 'html' as const, htmlSource };
     }
     if (!markdownSource.trim()) return null;
     return { ...base, editorMode: 'markdown' as const, markdownSource };
@@ -416,6 +451,12 @@ export function ArticleForm({
       }
       return false;
     }
+    if (editorMode === 'html' && !htmlSource.trim()) {
+      if (manual) {
+        setError('Add some HTML content before saving.');
+      }
+      return false;
+    }
     if (mode === 'create') {
       const body = buildBody('create');
       if (!body) {
@@ -425,11 +466,14 @@ export function ArticleForm({
         return false;
       }
       setSaving(true);
-      const res = await apiFetch<{ id: string }>(`/companies/${companyId}/articles`, {
+      const res = await apiFetch<{ id: string; htmlSanitization?: HtmlSanitizationReport }>(
+        `/companies/${companyId}/articles`,
+        {
         method: 'POST',
         // `draft: true` makes v1 a draft: nothing is published.
         body: JSON.stringify(kind === 'draft' ? { ...body, draft: true } : body),
-      });
+        },
+      );
       if (!res.ok || !res.data) {
         setSaving(false);
         setError(problemMessage(res.problem) ?? 'Create failed');
@@ -437,6 +481,7 @@ export function ArticleForm({
       }
       // Success navigates away: stay "saving" (and locked) until the
       // page changes, so nothing can be typed into a form being left.
+      reportHtmlRemovals(res.data.htmlSanitization);
       if (kind === 'draft') {
         // No draft row can exist before the article does, so Save draft
         // creates it and reopens it in the editor; later Save draft
@@ -471,7 +516,11 @@ export function ArticleForm({
     // flag so the server's `update(draft=false)` path runs.
     const body = kind === 'publish' ? payload : { ...payload, draft: true };
     if (manual) setSaving(true);
-    const res = await apiFetch<{ revision?: number; hasDraft?: boolean }>(
+    const res = await apiFetch<{
+      revision?: number;
+      hasDraft?: boolean;
+      htmlSanitization?: HtmlSanitizationReport;
+    }>(
       `/companies/${companyId}/articles/${article.id}`,
       {
         method: 'PATCH',
@@ -488,6 +537,9 @@ export function ArticleForm({
     if (typeof res.data?.revision === 'number') {
       revisionRef.current = res.data.revision;
     }
+    // Manual saves and publishes say so; a silent autosave does too,
+    // because the removal is about to become the saved body.
+    reportHtmlRemovals(res.data?.htmlSanitization);
     setLastSavedAt(new Date());
     // Edits made while the request was in flight are not in this save.
     if (editSeq.current === sentSeq) {
@@ -521,9 +573,30 @@ export function ArticleForm({
     markDirty();
   }
 
+  function onHtmlChange(next: string) {
+    setHtmlSource(next);
+    markDirty();
+  }
+
+  /**
+   * Non-blocking notice when the server sanitizer removed something on
+   * save. Counts only — the response never echoes removed content.
+   */
+  function reportHtmlRemovals(report: HtmlSanitizationReport | undefined) {
+    if (!report) return;
+    const n = report.removedElements + report.removedAttributes;
+    if (n <= 0) return;
+    toast.push(
+      `Saved. ${n} unsupported HTML ${n === 1 ? 'item was' : 'items were'} removed (scripts, forms, embeds or styles outside the allowed set).`,
+      'warn',
+    );
+  }
+
   function startModeSwitch(next: ArticleEditorMode) {
     if (next === editorMode) return;
-    if (mode === 'create') {
+    // Leaving html can lose inline styles and layout, so it always asks,
+    // even on a new article.
+    if (mode === 'create' && editorMode !== 'html') {
       applyModeSwitch(next);
       return;
     }
@@ -534,16 +607,30 @@ export function ArticleForm({
   function applyModeSwitch(next: ArticleEditorMode) {
     if (next === editorMode) return;
     try {
-      if (next === 'markdown') {
-        setMarkdownSource(tiptapDocToMarkdown(doc));
+      if (next === 'html') {
+        // To html: rich text via @tiptap/html, Markdown via `marked` with
+        // raw HTML escaped (never passed through).
+        setHtmlSource(
+          editorMode === 'markdown' ? markdownToHtml(markdownSource) : tiptapDocToHtml(doc),
+        );
+      } else if (next === 'markdown') {
+        setMarkdownSource(
+          editorMode === 'html' ? htmlToMarkdown(htmlSource) : tiptapDocToMarkdown(doc),
+        );
       } else {
-        setDoc(markdownToTiptapDoc(markdownSource.trim().length > 0 ? markdownSource : '\n'));
+        setDoc(
+          editorMode === 'html'
+            ? htmlToTiptapDoc(htmlSource.trim().length > 0 ? htmlSource : '<p></p>')
+            : markdownToTiptapDoc(markdownSource.trim().length > 0 ? markdownSource : '\n'),
+        );
       }
     } catch {
       setError(
         next === 'markdown'
           ? 'Could not convert this article to Markdown. Try again or copy the content out manually.'
-          : 'Could not convert Markdown to the rich editor. Try again or paste into Tiptap manually.',
+          : next === 'html'
+            ? 'Could not convert this article to HTML. Try again or copy the content out manually.'
+            : 'Could not convert this article to the rich editor. Try again or paste into Tiptap manually.',
       );
       return;
     }
@@ -648,6 +735,7 @@ export function ArticleForm({
       >
         <option value="tiptap">WYSIWYG</option>
         <option value="markdown">Markdown</option>
+        <option value="html">HTML</option>
       </select>
       <span className="sd-editor-format-chevron" aria-hidden="true">
         <Icon.chevronD size={11} stroke={1.8} />
@@ -900,7 +988,7 @@ export function ArticleForm({
         <div
           ref={setScrollEl}
           style={{
-            overflow: editorMode === 'markdown' ? 'hidden' : 'auto',
+            overflow: editorMode === 'tiptap' ? 'auto' : 'hidden',
             display: 'flex',
             flexDirection: 'column',
             minWidth: 0,
@@ -913,7 +1001,7 @@ export function ArticleForm({
               width: '100%',
               display: 'flex',
               flexDirection: 'column',
-              flex: editorMode === 'markdown' ? 1 : 'initial',
+              flex: editorMode === 'tiptap' ? 'initial' : 1,
               minHeight: 0,
             }}
           >
@@ -981,9 +1069,17 @@ export function ArticleForm({
                   flexDirection: 'column',
                 }}
               >
+                {editorMode === 'html' && (
+                  <p className="sd-html-editor-note" role="note">
+                    Pasted HTML is untrusted: scripts, forms, hidden text and most embeds are removed when you save.
+                  </p>
+                )}
                 <MarkdownEditor
-                  value={markdownSource}
-                  onChange={onMarkdownChange}
+                  // Remount on a language change so CodeMirror swaps modes cleanly.
+                  key={editorMode}
+                  language={editorMode === 'html' ? 'html' : 'markdown'}
+                  value={editorMode === 'html' ? htmlSource : markdownSource}
+                  onChange={editorMode === 'html' ? onHtmlChange : onMarkdownChange}
                   view={markdownView}
                   onViewChange={setMarkdownView}
                   autoFocus={mode === 'create'}
@@ -1115,6 +1211,12 @@ export function ArticleForm({
           Converting may change formatting. Mentions, custom image layout, and complex tables can
           lose fidelity. You can still undo before saving.
         </p>
+        {editorMode === 'html' && (
+          <p style={{ margin: '10px 0 0', lineHeight: 1.5, color: 'var(--text)' }}>
+            Leaving HTML drops inline styles, colours and table layout that the{' '}
+            {pendingMode === 'markdown' ? 'Markdown' : 'rich text'} editor cannot represent.
+          </p>
+        )}
       </Dialog>
 
       <Dialog

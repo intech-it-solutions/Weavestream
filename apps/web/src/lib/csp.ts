@@ -10,7 +10,34 @@
  * header string at all — a header that silently regresses.
  *
  * Two policies, chosen by path. See `buildCsp`.
+ *
+ * Its one import is the shared article-HTML allowlist (plain data, no
+ * framework code), so the iframe hosts in `frame-src` are the same list
+ * the sanitizers accept and cannot drift from it.
  */
+import { ARTICLE_HTML_ALLOWLIST } from '@weavestream/shared';
+
+/**
+ * `frame-src` for article html mode: exactly the video hosts the shared
+ * allowlist keeps iframes for, https only. Nothing else in either app
+ * frames content, so `'self'` (the previous implicit value via
+ * `default-src`) is not carried over. The sanitizers pin the same path
+ * (`/embed/`, `/video/`) and force a sandbox and a referrer policy on
+ * every iframe.
+ */
+export const ARTICLE_FRAME_SRC = [
+  'frame-src',
+  // Host + path prefix, so the browser enforces the path too. Never
+  // 'self': an allowlisted embed must never be same-origin with the app,
+  // or its sandbox (allow-scripts allow-same-origin) would be void.
+  ...ARTICLE_HTML_ALLOWLIST.iframeSources.map((s) => `https://${s.host}${s.pathPrefix}`),
+].join(' ');
+
+/**
+ * `img-src` for both apps: same-origin plus inline `data:` images. The
+ * article sanitizers narrow `data:` to base64 png/jpeg/gif/webp.
+ */
+export const ARTICLE_IMG_SRC = "img-src 'self' data:";
 
 /**
  * True for the mobile PWA's own routes.
@@ -73,19 +100,21 @@ function desktopDirectives(nonce: string, isDev: boolean): string[] {
   // That keeps the CSP same-origin only, and means a single reverse-
   // proxy entry covers the whole app.
   //
-  // No browser render path uses data: or blob: images — the editor stores
-  // same-origin `/uploads/:id/image` URLs, Tiptap's default allowBase64:false
-  // rejects pasted data: images, and the data: URLs in icon.tsx/apple-icon.tsx
-  // are consumed server-side by Satori. Re-add a scheme here only when a
-  // feature actually needs it.
+  // data: is allowed for ONE consumer: article html mode, whose authors
+  // paste documents with inline images. Both article sanitizers keep an
+  // image `src` only when it is a relative / same-origin path or
+  // `data:image/(png|jpeg|gif|webp);base64` (no svg, never http(s) or
+  // protocol-relative), capped at 2 MB, so this is the narrowest scheme
+  // that renders them. Still no blob:, and no remote hosts: a remote
+  // image would be a read beacon. The data: URLs in icon.tsx /
+  // apple-icon.tsx are consumed server-side by Satori and need nothing.
   //
-  // The MFA enrolment QR is the one feature that asked. It did not get a
-  // scheme: `/auth/mfa/enroll` returns an SVG path and `mfa-setup-client.tsx`
-  // inlines it as `<svg>`, which is not an image fetch and so is not governed
-  // by this directive at all. That is the pattern to copy — a blocked `<img
-  // src="data:…">` fails silently, with an empty frame and one console
-  // violation, so it is a bad thing to trade a directive for.
-  const imgSrc = ['img-src', "'self'"].join(' ');
+  // The MFA enrolment QR did not need a scheme: `/auth/mfa/enroll`
+  // returns an SVG path and `mfa-setup-client.tsx` inlines it as `<svg>`,
+  // which is not an image fetch and so is not governed by this directive.
+  // A blocked `<img src="data:…">` fails silently, with an empty frame and
+  // one console violation, so csp.spec.ts pins the exact value.
+  const imgSrc = ARTICLE_IMG_SRC;
 
   // style-src keeps 'unsafe-inline': Next.js streams inline <style> tags for
   // CSS-in-JS/fonts and React `style=` attributes need style-src-attr
@@ -107,6 +136,7 @@ function desktopDirectives(nonce: string, isDev: boolean): string[] {
     "style-src 'self' 'unsafe-inline'",
     imgSrc,
     connectSrc,
+    ARTICLE_FRAME_SRC,
     "object-src 'none'",
     "frame-ancestors 'none'",
     "base-uri 'self'",
@@ -156,15 +186,18 @@ function mobileDirectives(): string[] {
     // is clarity for the next reader rather than a functional necessity.
     "manifest-src 'self'",
     "style-src 'self' 'unsafe-inline'",
-    // Exactly 'self' — no blob:, no data:. Phase 0 has no image consumer
-    // at all: camera-capture previews (`URL.createObjectURL`) and the MFA
-    // enrolment QR both land in Phase 2, and each should widen this with
-    // its own changelog entry rather than inheriting a pre-granted scheme.
-    "img-src 'self'",
+    // 'self' plus data: for the article html reader's inline images (the
+    // same narrow rule as desktop; see `ARTICLE_IMG_SRC`). Still no blob:
+    // — camera-capture previews (`URL.createObjectURL`) should widen this
+    // with their own changelog entry rather than inherit a scheme.
+    ARTICLE_IMG_SRC,
     // Same-origin only. The SPA talks to the API through the existing
     // `/api/[...path]` route handler, which is what lets it reuse the
     // desktop's cookie auth, CSRF, and XFF sanitisation wholesale.
     "connect-src 'self'",
+    // Same article html embeds as desktop: the mobile reader renders
+    // html articles through the same shared allowlist.
+    ARTICLE_FRAME_SRC,
     "object-src 'none'",
     "frame-ancestors 'none'",
     "base-uri 'self'",

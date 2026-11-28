@@ -295,6 +295,12 @@ export const getArticleToolOutputSchema = z.object({
   truncated: z.boolean(),
   /** Continuation token for the next chunk; null when `truncated` is false. */
   nextCursor: z.string().nullable(),
+  /**
+   * `html-text`: the article is stored as HTML and `markdown` carries
+   * only its visible plain text (never the HTML source, M1). Omitted for
+   * Markdown and rich-text articles.
+   */
+  bodyFormat: z.literal('html-text').optional(),
 });
 export type GetArticleToolOutput = z.infer<typeof getArticleToolOutputSchema>;
 

@@ -6,7 +6,7 @@ import {
   PASSWORD_GENERATOR_PRESET_DEFAULTS,
   passwordGeneratorPresetValues,
   passwordGeneratorSeparatorValues,
-  type ArticleEditorMode,
+  type ArticleDefaultEditorMode,
   type PasswordGeneratorDefaults,
   type PasswordGeneratorPreset,
   type PasswordGeneratorSeparator,
@@ -92,7 +92,7 @@ function SettingsForm({
     initial.articleAutosaveEnabled,
   );
   const [articleDefaultEditorMode, setArticleDefaultEditorMode] =
-    useState<ArticleEditorMode>(initial.articleDefaultEditorMode);
+    useState<ArticleDefaultEditorMode>(initial.articleDefaultEditorMode);
 
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -457,7 +457,7 @@ function PreviewLine({ children }: { children: React.ReactNode }) {
 }
 
 const EDITOR_MODE_OPTIONS: ReadonlyArray<{
-  id: ArticleEditorMode;
+  id: ArticleDefaultEditorMode;
   label: string;
   help: string;
 }> = [
@@ -482,8 +482,8 @@ function EditorModePicker({
   value,
   onChange,
 }: {
-  value: ArticleEditorMode;
-  onChange: (next: ArticleEditorMode) => void;
+  value: ArticleDefaultEditorMode;
+  onChange: (next: ArticleDefaultEditorMode) => void;
 }) {
   return (
     <fieldset

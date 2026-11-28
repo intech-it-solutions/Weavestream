@@ -26,7 +26,7 @@
  *  - Keyset-paginated batches; never loads the whole corpus.
  */
 import { PrismaClient } from '@weavestream/db';
-import { markdownExcerpt, tiptapExcerpt } from '@weavestream/shared';
+import { htmlExcerpt, markdownExcerpt, tiptapExcerpt } from '@weavestream/shared';
 
 const BATCH = 200;
 const DRY_RUN = process.argv.includes('--dry-run');
@@ -47,6 +47,7 @@ async function main(): Promise<void> {
         revision: number;
         editorMode: string;
         markdownSource: string | null;
+        htmlSource: string | null;
         content: unknown;
         derivedExcerpt: string | null;
       }> = await prisma.article.findMany({
@@ -59,6 +60,7 @@ async function main(): Promise<void> {
           revision: true,
           editorMode: true,
           markdownSource: true,
+          htmlSource: true,
           content: true,
           derivedExcerpt: true,
         },
@@ -69,7 +71,11 @@ async function main(): Promise<void> {
 
       for (const row of rows) {
         const derived =
-          row.editorMode === 'markdown'
+          row.editorMode === 'html'
+            ? typeof row.htmlSource === 'string'
+              ? htmlExcerpt(row.htmlSource)
+              : ''
+            : row.editorMode === 'markdown'
             ? typeof row.markdownSource === 'string'
               ? markdownExcerpt(row.markdownSource)
               : ''

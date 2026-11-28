@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { MAX_MARKDOWN_SOURCE } from '../markdown.js';
+import { MAX_HTML_SOURCE } from '../article-html.js';
 import { actorRefSchema } from './user.js';
 
 /**
@@ -14,7 +15,20 @@ export const articleSlugSchema = z
 
 export const articleTitleSchema = z.string().min(1).max(200);
 
-export const articleEditorModeSchema = z.enum(['tiptap', 'markdown']);
+/**
+ * Per-article body format. `html` stores raw HTML in `htmlSource`; the
+ * server sanitises it on every write against the shared allowlist in
+ * `article-html.ts`, and every reader renders it through the DOMPurify
+ * layer built from the same allowlist.
+ */
+export const articleEditorModeSchema = z.enum(['tiptap', 'markdown', 'html']);
+
+/**
+ * The workspace-wide default for NEW articles. Deliberately narrower
+ * than `articleEditorModeSchema`: raw HTML is a per-article opt-in, never
+ * the default (and the 0047 DB CHECK only admits these two).
+ */
+export const articleDefaultEditorModeSchema = z.enum(['tiptap', 'markdown']);
 
 /**
  * A Tiptap / ProseMirror JSON document. We keep the Zod shape loose
@@ -54,6 +68,7 @@ const articleMetadataShape = {
 } as const;
 
 const markdownSourceSchema = z.string().min(1).max(MAX_MARKDOWN_SOURCE);
+const htmlSourceSchema = z.string().min(1).max(MAX_HTML_SOURCE);
 
 const createArticleTiptapSchema = z.object({
   ...articleMetadataShape,
@@ -65,6 +80,12 @@ const createArticleMarkdownSchema = z.object({
   ...articleMetadataShape,
   editorMode: z.literal('markdown'),
   markdownSource: markdownSourceSchema,
+});
+
+const createArticleHtmlSchema = z.object({
+  ...articleMetadataShape,
+  editorMode: z.literal('html'),
+  htmlSource: htmlSourceSchema,
 });
 
 /**
@@ -86,6 +107,7 @@ export const createArticleSchema = z.preprocess(
   z.discriminatedUnion('editorMode', [
     createArticleTiptapSchema,
     createArticleMarkdownSchema,
+    createArticleHtmlSchema,
   ]),
 );
 
@@ -97,6 +119,7 @@ export const updateArticleSchema = z
     editorMode: articleEditorModeSchema.optional(),
     content: tiptapDocSchema.optional(),
     markdownSource: markdownSourceSchema.optional(),
+    htmlSource: htmlSourceSchema.optional(),
     excerpt: z.string().max(1000).nullable().optional(),
     visibleToClients: z.boolean().optional(),
     // When `true`, the API coalesces this write into the article's
@@ -107,26 +130,37 @@ export const updateArticleSchema = z
     // worst case is the same draft row a legitimate autosave would
     // create.
     draft: z.boolean().optional(),
+    // Set by the MCP `update_article` tool and the AI rewrite path: if
+    // the STORED article is in html mode, refuse a body that would
+    // convert it to another format (L5). Never changes the article.
+    rejectIfHtml: z.literal(true).optional(),
   })
   .refine(
-    (v) => Object.keys(v).filter((k) => k !== 'draft').length > 0,
+    (v) => Object.keys(v).filter((k) => k !== 'draft' && k !== 'rejectIfHtml').length > 0,
     'At least one field must be provided',
   )
   .refine(
-    (v) => !(v.content !== undefined && v.markdownSource !== undefined),
-    { message: 'Cannot provide both content and markdownSource' },
+    (v) =>
+      [v.content, v.markdownSource, v.htmlSource].filter((b) => b !== undefined).length <= 1,
+    { message: 'Provide at most one of content, markdownSource, htmlSource' },
   )
   .refine(
     (v) => {
-      if (v.editorMode === 'tiptap' && v.markdownSource !== undefined) {
-        return false;
-      }
-      if (v.editorMode === 'markdown' && v.content !== undefined) {
-        return false;
-      }
-      return true;
+      if (v.editorMode === undefined) return true;
+      const bodyMode =
+        v.content !== undefined
+          ? 'tiptap'
+          : v.markdownSource !== undefined
+            ? 'markdown'
+            : v.htmlSource !== undefined
+              ? 'html'
+              : null;
+      return bodyMode === null || bodyMode === v.editorMode;
     },
-    { message: 'editorMode must match the body field (content vs markdownSource)' },
+    {
+      message:
+        'editorMode must match the body field (tiptap → content, markdown → markdownSource, html → htmlSource)',
+    },
   );
 
 export const moveArticleSchema = z.object({
@@ -137,6 +171,7 @@ export type CreateArticleInput = z.infer<typeof createArticleSchema>;
 export type UpdateArticleInput = z.infer<typeof updateArticleSchema>;
 export type MoveArticleInput = z.infer<typeof moveArticleSchema>;
 export type ArticleEditorMode = z.infer<typeof articleEditorModeSchema>;
+export type ArticleDefaultEditorMode = z.infer<typeof articleDefaultEditorModeSchema>;
 
 /**
  * Metadata-only shape returned from `GET /articles/:id/versions`. The
@@ -163,6 +198,8 @@ export const articleVersionDetailSchema = articleVersionSummarySchema.extend({
   visibleToClients: z.boolean(),
   content: z.unknown().nullable(),
   markdownSource: z.string().nullable(),
+  /** Server-sanitised HTML; non-null only when `editorMode` is `html`. */
+  htmlSource: z.string().nullable(),
   contentPlaintext: z.string(),
   excerpt: z.string().nullable(),
 });
@@ -240,8 +277,24 @@ export const articleDetailSchema = articleSummarySchema.extend({
   editorMode: articleEditorModeSchema,
   content: z.unknown().nullable(),
   markdownSource: z.string().nullable(),
+  /**
+   * Server-sanitised HTML; non-null only when `editorMode` is `html`.
+   * Readers must still render it through the shared DOMPurify layer.
+   */
+  htmlSource: z.string().nullable(),
   contentPlaintext: z.string(),
 });
+
+/**
+ * Optional field on an article create/update response: what the server
+ * html sanitizer removed from that write. COUNTS only — the removed
+ * content is never echoed back. Absent when nothing was removed.
+ */
+export const articleHtmlSanitizationSchema = z.object({
+  removedElements: z.number().int().min(0),
+  removedAttributes: z.number().int().min(0),
+});
+export type ArticleHtmlSanitizationReport = z.infer<typeof articleHtmlSanitizationSchema>;
 
 export type ArticleActorRef = z.infer<typeof articleActorRefSchema>;
 export type ArticleSummary = z.infer<typeof articleSummarySchema>;

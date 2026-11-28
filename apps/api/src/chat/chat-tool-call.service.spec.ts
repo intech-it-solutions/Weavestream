@@ -188,6 +188,26 @@ describe('ChatToolCallService.apply', () => {
     );
   });
 
+  it('marks a full markdown rewrite rejectIfHtml so an html article is never converted (L5)', async () => {
+    const { svc, articles } = makeService({
+      toolCall: pendingCall({
+        arguments: { article_id: ART, title: null, markdown: '# Hi\n\nBody', summary: null },
+      }),
+      turnContext: { companyId: CO },
+    });
+
+    await apply(svc, CO);
+
+    expect(articles.update).toHaveBeenCalledWith(
+      ACTOR,
+      CO,
+      ART,
+      expect.objectContaining({ editorMode: 'markdown', markdownSource: 'Body', rejectIfHtml: true }),
+      META,
+      { expectedRevision: undefined },
+    );
+  });
+
   it('binds to persisted turnContext and ignores a mismatched client companyId', async () => {
     const { svc, articles } = makeService({
       toolCall: pendingCall(),
@@ -287,6 +307,40 @@ describe('ChatToolCallService.apply — exact article patches', () => {
         editorMode: 'markdown',
         markdownSource: 'Before\n\nNew text\n\nAfter',
       },
+      META,
+      { expectedRevision: 7 },
+    );
+  });
+
+  it('patches an html article as html source and keeps it in html mode', async () => {
+    const { svc, articles } = makeService({
+      toolCall: pendingPatchCall({
+        arguments: {
+          article_id: ART,
+          // Model output is untrusted: the injected handler must reach
+          // ArticlesService.update as htmlSource, whose html branch runs
+          // the server sanitizer (covered in articles.service.spec.ts).
+          edits: [{ old_text: '<p>Old text</p>', new_text: '<p onclick="x()">New text</p>' }],
+        },
+      }),
+      turnContext: { companyId: CO },
+      article: {
+        revision: 7,
+        editorMode: 'html',
+        markdownSource: null,
+        htmlSource: '<h2>Title</h2><p>Old text</p>',
+        content: null,
+      },
+    });
+
+    const { toolCall } = await apply(svc, CO);
+
+    expect(toolCall.status).toBe('applied');
+    expect(articles.update).toHaveBeenCalledWith(
+      ACTOR,
+      CO,
+      ART,
+      { editorMode: 'html', htmlSource: '<h2>Title</h2><p onclick="x()">New text</p>' },
       META,
       { expectedRevision: 7 },
     );

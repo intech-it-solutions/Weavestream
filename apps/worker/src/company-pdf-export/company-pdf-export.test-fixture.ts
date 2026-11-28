@@ -59,6 +59,7 @@ export function companyPdfTestFixture(
       content: null,
       markdownSource:
         '# Rebuild APP-01\n\n1. Install Windows Server from verified media.\n2. Restore the application database.\n3. Validate HTTPS and queue processing.',
+      htmlSource: null,
       contentPlaintext:
         'Rebuild APP-01\n1. Install Windows Server from verified media.\n2. Restore the application database.\n3. Validate HTTPS and queue processing.',
       images: [],

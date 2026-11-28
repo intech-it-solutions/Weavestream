@@ -7,11 +7,17 @@ import { markdown } from '@codemirror/lang-markdown';
 import { languages } from '@codemirror/language-data';
 import { EditorView, keymap } from '@codemirror/view';
 import { indentWithTab } from '@codemirror/commands';
-import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
+import {
+  HighlightStyle,
+  LanguageDescription,
+  syntaxHighlighting,
+  type LanguageSupport,
+} from '@codemirror/language';
 import { tags as t } from '@lezer/highlight';
 import { Group, Panel, Separator, useDefaultLayout } from 'react-resizable-panels';
 import { Icon } from '../ui';
 import { ImagePickerDialog } from './image-picker-dialog';
+import { HtmlView } from './html-view';
 import { MarkdownView } from './markdown-view';
 import './editor.css';
 
@@ -37,6 +43,13 @@ export type MarkdownEditorProps = {
   toolbarPortalTarget?: HTMLElement | null;
   /** Optional control rendered at the far right of the Markdown toolbar. */
   toolbarEnd?: React.ReactNode;
+  /**
+   * Source language. `html` (article html mode) swaps the syntax mode,
+   * renders the preview through `HtmlView` (DOMPurify + the shared
+   * allowlist — the same renderer readers get) and inserts images as
+   * `<img>` tags. Defaults to `markdown`.
+   */
+  language?: 'markdown' | 'html';
 };
 
 export type MarkdownViewMode = 'edit' | 'split' | 'preview';
@@ -88,7 +101,29 @@ export function MarkdownEditor({
   companyId,
   toolbarPortalTarget,
   toolbarEnd,
+  language = 'markdown',
 }: MarkdownEditorProps) {
+  const isHtml = language === 'html';
+  // HTML highlighting is lazy-loaded from @codemirror/language-data (the
+  // same package the Markdown mode already uses for fenced code), so no
+  // new dependency and nothing extra on Markdown-only pages.
+  const [htmlSupport, setHtmlSupport] = useState<LanguageSupport | null>(null);
+  useEffect(() => {
+    if (!isHtml) return;
+    let live = true;
+    const desc = LanguageDescription.matchLanguageName(languages, 'html', true);
+    void desc?.load().then(
+      (support) => {
+        if (live) setHtmlSupport(support);
+      },
+      // Highlighting is cosmetic: on a failed chunk load the editor
+      // stays fully usable as plain text, so there is nothing to report.
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [isHtml]);
   const previewScrollRef = useRef<HTMLDivElement | null>(null);
   const [editorScrollEl, setEditorScrollEl] = useState<HTMLElement | null>(null);
   const editorViewRef = useRef<EditorView | null>(null);
@@ -113,11 +148,14 @@ export function MarkdownEditor({
 
   const showEditor = view === 'edit' || view === 'split';
   const showPreview = view === 'preview' || view === 'split';
-  const previewMarkdown = useMemo(() => stripMarkdownFrontmatter(value), [value]);
+  const previewMarkdown = useMemo(
+    () => (isHtml ? value : stripMarkdownFrontmatter(value)),
+    [isHtml, value],
+  );
 
   const cmExtensions = useMemo<Extension[]>(
     () => [
-      markdown({ codeLanguages: languages }),
+      ...(isHtml ? (htmlSupport ? [htmlSupport] : []) : [markdown({ codeLanguages: languages })]),
       EditorView.lineWrapping,
       keymap.of([indentWithTab]),
       syntaxHighlighting(markdownHighlightStyle),
@@ -160,7 +198,7 @@ export function MarkdownEditor({
         { dark: false },
       ),
     ],
-    [],
+    [isHtml, htmlSupport],
   );
 
   const handleCmChange = useCallback(
@@ -224,8 +262,8 @@ export function MarkdownEditor({
           historyKeymap: true,
           defaultKeymap: true,
         }}
-        placeholder="Write Markdown…"
-        aria-label="Markdown source"
+        placeholder={isHtml ? 'Write or paste HTML…' : 'Write Markdown…'}
+        aria-label={isHtml ? 'HTML source' : 'Markdown source'}
         height="100%"
         onCreateEditor={(nextView) => {
           editorViewRef.current = nextView;
@@ -242,12 +280,18 @@ export function MarkdownEditor({
           duplicate <ReactMarkdown> that had to be kept in step by hand.
           `showDiagramErrors` is the one deliberate difference: an author
           can act on a Mermaid parse message, a portal reader cannot. */}
-      <MarkdownView
-        source={previewMarkdown || ' '}
-        bodyClassName="sd-md-preview"
-        bodyStyle={previewSurfaceStyle}
-        showDiagramErrors
-      />
+      {isHtml ? (
+        // Same sanitised renderer as the read view, so the preview shows
+        // exactly what survives the allowlist.
+        <HtmlView source={previewMarkdown} bodyClassName="sd-md-preview" bodyStyle={previewSurfaceStyle} />
+      ) : (
+        <MarkdownView
+          source={previewMarkdown || ' '}
+          bodyClassName="sd-md-preview"
+          bodyStyle={previewSurfaceStyle}
+          showDiagramErrors
+        />
+      )}
     </div>
   );
 
@@ -290,6 +334,7 @@ export function MarkdownEditor({
         onClose={() => setPickerOpen(false)}
         companyId={companyId}
         currentBody={value}
+        format={language}
         onPick={(md) => {
           insertAtCursor(md);
           setPickerOpen(false);

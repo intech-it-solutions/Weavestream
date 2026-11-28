@@ -104,9 +104,11 @@ export interface ExportArticle {
   id: string;
   title: string;
   folderPath: string;
-  editorMode: 'tiptap' | 'markdown';
+  editorMode: 'tiptap' | 'markdown' | 'html';
   content: Prisma.JsonValue | null;
   markdownSource: string | null;
+  /** Server-sanitised HTML (html-mode articles only). */
+  htmlSource: string | null;
   contentPlaintext: string | null;
   images: ExportArticleImage[];
   updatedAt: Date;
@@ -740,6 +742,7 @@ export class CompanyExportDataService {
         editorMode: true,
         content: true,
         markdownSource: true,
+        htmlSource: true,
         contentPlaintext: true,
         updatedAt: true,
         archivedAt: true,
@@ -752,7 +755,11 @@ export class CompanyExportDataService {
     const imageIdsByArticle = new Map<string, string[]>();
     for (const article of exportRows) {
       const body =
-        article.editorMode === 'markdown' ? article.markdownSource : article.content;
+        article.editorMode === 'markdown'
+          ? article.markdownSource
+          : article.editorMode === 'html'
+            ? article.htmlSource
+            : article.content;
       const ids = Array.from(extractEmbeddedUploadIds(body));
       imageIdsByArticle.set(article.id, ids);
       for (const id of ids) imageIds.add(id);
@@ -789,9 +796,10 @@ export class CompanyExportDataService {
       id: a.id,
       title: a.title,
       folderPath: a.folder?.name ?? '/',
-      editorMode: safeArticle ? 'markdown' : a.editorMode as 'tiptap' | 'markdown',
+      editorMode: safeArticle ? 'markdown' : a.editorMode as 'tiptap' | 'markdown' | 'html',
       content: safeArticle ? null : a.content,
       markdownSource: safeArticle?.markdownSource ?? a.markdownSource,
+      htmlSource: safeArticle ? null : a.htmlSource,
       contentPlaintext: safeArticle?.contentPlaintext ?? a.contentPlaintext,
       images: (imageIdsByArticle.get(a.id) ?? [])
         .map((id) => uploadsById.get(id))

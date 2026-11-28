@@ -261,6 +261,18 @@ describe('proposalBaseFromArticle', () => {
     expect(base.markdown).toContain('Body');
   });
 
+  it('uses htmlSource for html articles and does not flag a conversion', () => {
+    expect(
+      proposalBaseFromArticle({
+        editorMode: 'html',
+        markdownSource: null,
+        htmlSource: '<p>Hi</p>',
+        content: null,
+        revision: 4,
+      }),
+    ).toEqual({ markdown: '<p>Hi</p>', revision: 4, isRichText: false });
+  });
+
   it('treats a null markdownSource as empty rather than crashing', () => {
     expect(
       proposalBaseFromArticle({

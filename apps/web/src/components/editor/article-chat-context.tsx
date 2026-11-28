@@ -6,7 +6,7 @@ import { useCallback } from 'react';
 // shared-walker base the preview and server apply run against (F1). The
 // two converters diverge on bullet lists, italics, and horizontal rules,
 // which broke exact-match patches from the read-only article view.
-import { tiptapDocToMarkdown, type ArticleEditorMode } from '@weavestream/shared';
+import { htmlToPlaintext, tiptapDocToMarkdown, type ArticleEditorMode } from '@weavestream/shared';
 import { useChatPageContext } from '../chat-panel/use-chat-page-context';
 
 /**
@@ -23,6 +23,7 @@ export function ArticleChatContext({
   editorMode,
   content,
   markdownSource,
+  htmlSource,
   revision,
 }: {
   companyId: string;
@@ -31,17 +32,25 @@ export function ArticleChatContext({
   editorMode: ArticleEditorMode;
   content: unknown;
   markdownSource: string | null;
+  /**
+   * html articles hand the model ONLY their visible text
+   * (`htmlToPlaintext`), never markup: hidden spans and attribute text
+   * are a prompt-injection channel. A patch still applies server-side
+   * to the HTML source when its old_text is one verbatim text run.
+   */
+  htmlSource?: string | null;
   /** The saved revision this server-rendered body is based on (WS-030). */
   revision: number;
 }) {
   const getMarkdown = useCallback((): string => {
     if (editorMode === 'markdown') return markdownSource ?? '';
+    if (editorMode === 'html') return htmlSource ? htmlToPlaintext(htmlSource) : '';
     try {
       return tiptapDocToMarkdown(content);
     } catch {
       return '';
     }
-  }, [editorMode, content, markdownSource]);
+  }, [editorMode, content, markdownSource, htmlSource]);
   const getRevision = useCallback((): number | null => revision, [revision]);
 
   useChatPageContext({ companyId, articleId, title, getMarkdown, getRevision });

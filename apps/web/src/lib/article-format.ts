@@ -1,10 +1,11 @@
 import { generateHTML, generateJSON } from '@tiptap/html';
 import type { TiptapDoc } from '@weavestream/shared';
-import { marked } from 'marked';
+import { Marked, marked } from 'marked';
 import TurndownService from 'turndown';
 import { gfm } from 'turndown-plugin-gfm';
 import { getArticleBodyExtensions } from '../components/editor/article-tiptap-extensions';
 import { normaliseTiptapDoc } from '@weavestream/shared';
+import { sanitizeArticleHtmlForRender } from './article-html';
 
 const articleBodyExtensions = getArticleBodyExtensions();
 
@@ -30,6 +31,62 @@ export function markdownToTiptapDoc(src: string): TiptapDoc {
   const html = marked(src, { async: false });
   const json = generateJSON(html, articleBodyExtensions) as TiptapDoc;
   return json;
+}
+
+// ---------------------------------------------------------------------
+// Article `html` mode conversions (explicit editor mode switches only)
+// ---------------------------------------------------------------------
+
+function escapeHtmlText(text: string): string {
+  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+/**
+ * Markdown → HTML with NO raw-HTML passthrough: any HTML block or inline
+ * tag inside the Markdown is emitted as escaped text, which is what the
+ * Markdown read view (react-markdown) shows for it too. A dedicated
+ * `Marked` instance, so the global `marked` used by `markdownToTiptapDoc`
+ * keeps its behaviour.
+ */
+const markdownNoRawHtml = new Marked({
+  gfm: true,
+  renderer: {
+    html({ text }) {
+      return escapeHtmlText(text);
+    },
+  },
+});
+
+/** Rich text → HTML for a Tiptap → html switch. */
+export function tiptapDocToHtml(doc: unknown): string {
+  return generateHTML(normaliseTiptapDoc(doc), articleBodyExtensions);
+}
+
+/** Markdown → HTML for a Markdown → html switch (raw HTML escaped). */
+export function markdownToHtml(src: string): string {
+  return markdownNoRawHtml.parse(src, { async: false });
+}
+
+/**
+ * HTML → rich text for an html → Tiptap switch. Sanitised first, then
+ * fitted to the editor schema by `generateJSON` (anything the schema
+ * cannot represent, e.g. inline styles, is lost — the UI warns first).
+ */
+export function htmlToTiptapDoc(html: string): TiptapDoc {
+  return generateJSON(sanitizeArticleHtmlForRender(html), articleBodyExtensions) as TiptapDoc;
+}
+
+/**
+ * HTML → Markdown for an html → Markdown switch: the same turndown
+ * pipeline as the Tiptap → Markdown switch, over sanitised HTML.
+ * Constructs turndown cannot express (styles, colspans) are kept by
+ * turndown as raw HTML, which the Markdown renderer shows as escaped
+ * text rather than markup — the UI warns that formatting may be lost.
+ */
+export function htmlToMarkdown(html: string): string {
+  const turndown = new TurndownService({ headingStyle: 'atx', codeBlockStyle: 'fenced' });
+  turndown.use(gfm);
+  return turndown.turndown(sanitizeArticleHtmlForRender(html));
 }
 
 /**

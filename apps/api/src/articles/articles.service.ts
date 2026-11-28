@@ -8,14 +8,20 @@ import {
 import { Prisma, type Article, type ArticleVersion } from '@prisma/client';
 import {
   createArticleSchema,
+  htmlExcerpt,
+  checkArticleHtmlLimits,
+  htmlToPlaintext,
   markdownExcerpt,
   markdownToPlaintext,
+  MAX_HTML_SOURCE,
   slugifyArticleTitle,
   tiptapExcerpt,
   tiptapToPlaintext,
   isValidTiptapDoc,
   type ArticleVersionDetail,
   type ArticleVersionSummary,
+  type ArticleEditorMode,
+  type ArticleHtmlSanitizationReport,
   type CreateArticleInput,
   type MoveArticleInput,
   type UpdateArticleInput,
@@ -33,6 +39,7 @@ import { UploadsService } from '../uploads/uploads.service.js';
 import { RelationsService } from '../relations/relations.service.js';
 import { scopedCompanyLookupWhere } from '../ai-tools/entity-scope.js';
 import { diffRemovedUploadIds, extractEmbeddedUploadIds } from './article-uploads.js';
+import { sanitizeArticleHtml, type ArticleHtmlSanitizeResult } from './article-html.sanitizer.js';
 import type { AuthedUser } from '../common/current-user.decorator.js';
 import { INTEGRATION_WRITE_ACTOR } from '../common/integration-write-actor.js';
 import { hasEligibleNativeBinding } from '../integrations/reconstruction/native-binding-ownership.js';
@@ -137,14 +144,19 @@ export interface SerializedArticle {
   folderId: string | null;
   title: string;
   slug: string;
-  editorMode: 'tiptap' | 'markdown';
+  editorMode: ArticleEditorMode;
   /**
-   * Tiptap JSON when `editorMode` is `tiptap`, otherwise `null` for
-   * Markdown articles.
+   * Tiptap JSON when `editorMode` is `tiptap`, otherwise `null`.
    */
   content: Prisma.JsonValue | null;
-  /** Non-null for Markdown articles; Tiptap rows store the body in `content`. */
+  /** Non-null for Markdown articles only. */
   markdownSource: string | null;
+  /**
+   * Non-null for HTML articles only. Always the server-sanitised HTML —
+   * the raw input is never stored — but clients still render it through
+   * the shared DOMPurify layer.
+   */
+  htmlSource: string | null;
   contentPlaintext: string;
   excerpt: string | null;
   visibleToClients: boolean;
@@ -183,7 +195,38 @@ export interface SerializedArticle {
   isPublished: boolean;
   /** Safe, tenant-scoped reconstruction provenance for this exact article. */
   provenance: IntegrationTargetProvenance[];
+  /**
+   * Present only on a create/update response whose html body had
+   * something removed by the server sanitizer: COUNTS only, never the
+   * removed content. Drives the editor's non-blocking notice.
+   */
+  htmlSanitization?: HtmlSanitizationReport;
 }
+
+/** What the server sanitizer removed from an html write (counts only). */
+export type HtmlSanitizationReport = ArticleHtmlSanitizationReport;
+
+/** The body columns `projectArticleBody` writes. */
+interface ProjectedArticleBody {
+  editorMode: ArticleEditorMode;
+  content: Prisma.InputJsonValue | typeof Prisma.DbNull;
+  markdownSource: string | null;
+  htmlSource: string | null;
+  contentPlaintext: string;
+  excerpt: string;
+  /**
+   * Machine-derived, ALWAYS — never the caller's `excerptOverride`.
+   * This column is what read paths serve (behind `aiSummary`), and it
+   * being exclusively app-written is what makes the refinement script
+   * safe to overwrite it.
+   */
+  derivedExcerpt: string | null;
+}
+
+type ArticleBodyInput =
+  | { editorMode: 'tiptap'; content: unknown }
+  | { editorMode: 'markdown'; markdownSource: string }
+  | { editorMode: 'html'; htmlSource: string };
 
 /**
  * Metadata-only list row (Phase 4). List responses used to serialize
@@ -256,6 +299,7 @@ const VERSIONED_FIELDS = [
   'editorMode',
   'content',
   'markdownSource',
+  'htmlSource',
 ] as const;
 type VersionedField = (typeof VERSIONED_FIELDS)[number];
 
@@ -453,7 +497,10 @@ export class ArticlesService {
       ? false
       : await this.aiSettings.isAutoSummariesEnabled();
 
-    const body = this.projectArticleBody(normalized, normalized.excerpt);
+    const { body, htmlSanitization } = this.projectArticleBodyWithReport(
+      normalized,
+      normalized.excerpt,
+    );
     // The article row's `visibleToClients` is the gate every client read
     // path checks (list, detail, search trigger, relations, uploads, AI
     // tools). A never-published draft keeps it false so clients cannot
@@ -510,7 +557,12 @@ export class ArticlesService {
       ip: meta.ip,
       userAgent: meta.userAgent,
       before: null,
-      after: { ...this.auditFields(created), ...(asDraft ? { kind: 'draft' } : {}) },
+      after: {
+        ...this.auditFields(created),
+        ...(asDraft ? { kind: 'draft' } : {}),
+        // Counts only: what the html sanitizer removed on this write.
+        ...(htmlSanitization ? { htmlSanitization } : {}),
+      },
     });
     // Post-commit only, from the captured gate decision.
     if (summaryPending) {
@@ -524,6 +576,7 @@ export class ArticlesService {
     out.isPublished = !asDraft;
     // Staff see the visibility the article will have once published.
     out.visibleToClients = intendedVisible;
+    if (htmlSanitization) out.htmlSanitization = htmlSanitization;
     await this.hydrateActors([out]);
     return out;
   }
@@ -571,15 +624,50 @@ export class ArticlesService {
           'This article uses Tiptap. Send editorMode: "markdown" and markdownSource when switching to Markdown, or update content.',
       });
     }
+    // Callers that can only write Markdown (MCP update_article, the AI
+    // full-rewrite path) set rejectIfHtml so an html article is never
+    // silently converted to Markdown and stripped of its layout.
+    if (
+      input.rejectIfHtml === true &&
+      existing.editorMode === 'html' &&
+      (input.content !== undefined || input.markdownSource !== undefined)
+    ) {
+      throw new BadRequestException({
+        error: 'InvalidArticleContent',
+        message:
+          'This article is in HTML mode and cannot be replaced with Markdown here. Edit it in the Weavestream app, or patch one exact text passage.',
+      });
+    }
+    // html mode: the body field must match the stored mode unless the
+    // caller switches explicitly (same rule as the two checks above).
+    if (input.htmlSource !== undefined && existing.editorMode !== 'html' && input.editorMode !== 'html') {
+      throw new BadRequestException({
+        error: 'InvalidArticleContent',
+        message:
+          'This article is not in HTML mode. Send editorMode: "html" and htmlSource when switching to HTML.',
+      });
+    }
+    if (
+      existing.editorMode === 'html' &&
+      ((input.content !== undefined && input.editorMode !== 'tiptap') ||
+        (input.markdownSource !== undefined && input.editorMode !== 'markdown'))
+    ) {
+      throw new BadRequestException({
+        error: 'InvalidArticleContent',
+        message:
+          'This article is in HTML mode. Send the matching editorMode when switching, or update htmlSource.',
+      });
+    }
     if (
       input.editorMode !== undefined &&
       input.content === undefined &&
       input.markdownSource === undefined &&
+      input.htmlSource === undefined &&
       input.editorMode !== existing.editorMode
     ) {
       throw new BadRequestException({
         error: 'InvalidArticleContent',
-        message: 'Include content (Tiptap) or markdownSource when changing editorMode.',
+        message: 'Include content (Tiptap), markdownSource or htmlSource when changing editorMode.',
       });
     }
 
@@ -597,6 +685,7 @@ export class ArticlesService {
     if (input.folderId !== undefined) {
       data.folderId = input.folderId ?? null;
     }
+    let htmlSanitization: HtmlSanitizationReport | undefined;
     if (input.content !== undefined) {
       Object.assign(
         data,
@@ -613,6 +702,15 @@ export class ArticlesService {
           input.excerpt ?? undefined,
         ),
       );
+    } else if (input.htmlSource !== undefined) {
+      // Every html write path (editor, autosave, version restore, AI
+      // chat apply) reaches the sanitizer here.
+      const projected = this.projectArticleBodyWithReport(
+        { editorMode: 'html', htmlSource: input.htmlSource },
+        input.excerpt ?? undefined,
+      );
+      Object.assign(data, projected.body);
+      htmlSanitization = projected.htmlSanitization;
     }
     if (input.excerpt !== undefined) data.excerpt = input.excerpt;
     if (input.visibleToClients !== undefined) data.visibleToClients = input.visibleToClients;
@@ -627,6 +725,7 @@ export class ArticlesService {
       input.title !== undefined ||
       input.content !== undefined ||
       input.markdownSource !== undefined ||
+      input.htmlSource !== undefined ||
       input.excerpt !== undefined ||
       input.editorMode !== undefined;
     if (contentAffecting) data.revision = { increment: 1 };
@@ -647,6 +746,7 @@ export class ArticlesService {
       (input.title !== undefined ||
         input.content !== undefined ||
         input.markdownSource !== undefined ||
+        input.htmlSource !== undefined ||
         input.editorMode !== undefined);
     // Gate evaluated ONCE, before the transaction — the captured
     // decision both stamps `aiSummaryAt` and drives the post-commit
@@ -854,6 +954,7 @@ export class ArticlesService {
     if (versionKind === null) {
       const out = this.serialize(updated, actor.role);
       Object.assign(out, await this.resolveDraftState(companyId, id));
+      if (htmlSanitization) out.htmlSanitization = htmlSanitization;
       await this.hydrateActors([out]);
       return out;
     }
@@ -867,10 +968,14 @@ export class ArticlesService {
     // tx commits, upload tombstone tx fails) the upload reaper will
     // clean up later.
     let removedUploads = 0;
-    if (input.content !== undefined || input.markdownSource !== undefined) {
+    if (
+      input.content !== undefined ||
+      input.markdownSource !== undefined ||
+      input.htmlSource !== undefined
+    ) {
       const removed = diffRemovedUploadIds(
-        existing.content ?? existing.markdownSource,
-        updated.content ?? updated.markdownSource,
+        existing.content ?? existing.markdownSource ?? existing.htmlSource,
+        updated.content ?? updated.markdownSource ?? updated.htmlSource,
       );
       if (removed.length > 0) {
         // An upload that was removed from the *live* body may still be
@@ -915,10 +1020,13 @@ export class ArticlesService {
         ...this.auditFields(updated),
         kind: versionKind,
         ...(removedUploads > 0 ? { removedUploads } : {}),
+        // Counts only: what the html sanitizer removed on this write.
+        ...(htmlSanitization ? { htmlSanitization } : {}),
       },
     });
     const out = this.serialize(updated, actor.role);
     Object.assign(out, await this.resolveDraftState(companyId, id));
+    if (htmlSanitization) out.htmlSanitization = htmlSanitization;
     await this.hydrateActors([out]);
     return out;
   }
@@ -1402,8 +1510,8 @@ export class ArticlesService {
             // the bin; otherwise the photos gallery shows orphans
             // after the article is archived.
             removedUploadIds = diffRemovedUploadIds(
-              draft.content ?? draft.markdownSource,
-              lastPublished.content ?? lastPublished.markdownSource,
+              draft.content ?? draft.markdownSource ?? draft.htmlSource,
+              lastPublished.content ?? lastPublished.markdownSource ?? lastPublished.htmlSource,
             );
           }
           // No published row means the article was never published
@@ -1540,15 +1648,15 @@ export class ArticlesService {
     // cascade-delete with the article, so this is our only chance to
     // tombstone the upload rows they reference.
     const embeddedUploadIdSet = new Set<string>(
-      extractEmbeddedUploadIds(existing.content ?? existing.markdownSource),
+      extractEmbeddedUploadIds(existing.content ?? existing.markdownSource ?? existing.htmlSource),
     );
     const versionBodies = await this.prisma.articleVersion.findMany({
       where: { articleId: id, companyId },
-      select: { content: true, markdownSource: true },
+      select: { content: true, markdownSource: true, htmlSource: true },
     });
     for (const v of versionBodies) {
       for (const uid of extractEmbeddedUploadIds(
-        v.content ?? v.markdownSource,
+        v.content ?? v.markdownSource ?? v.htmlSource,
       )) {
         embeddedUploadIdSet.add(uid);
       }
@@ -1675,8 +1783,8 @@ export class ArticlesService {
           data: this.articleRowFromVersion(lastPublished, actor.id),
         });
         const removed = diffRemovedUploadIds(
-          draft.content ?? draft.markdownSource,
-          lastPublished.content ?? lastPublished.markdownSource,
+          draft.content ?? draft.markdownSource ?? draft.htmlSource,
+          lastPublished.content ?? lastPublished.markdownSource ?? lastPublished.htmlSource,
         );
         await tx.articleVersion.deleteMany({
           where: { id: draft.id, companyId },
@@ -1857,8 +1965,20 @@ export class ArticlesService {
     // diff, and the published version row write. Slug must skip the
     // uniqueness check against itself — that's already handled by
     // `assertSlugFree(..., excludeId: id)` inside `update`.
+    // An html version is re-sanitised on the way back in (update()), so
+    // a restore can never resurrect markup a later allowlist removes.
     const input: UpdateArticleInput =
-      target.editorMode === 'markdown'
+      target.editorMode === 'html'
+        ? {
+            title: target.title,
+            slug: target.slug,
+            folderId: target.folderId,
+            editorMode: 'html',
+            htmlSource: target.htmlSource ?? '',
+            excerpt: target.excerpt,
+            visibleToClients: target.visibleToClients,
+          }
+        : target.editorMode === 'markdown'
         ? {
             title: target.title,
             slug: target.slug,
@@ -1938,39 +2058,82 @@ export class ArticlesService {
 
   /**
    * Build the body-shaped subset of an article row (`editorMode`,
-   * `content`, `markdownSource`, `contentPlaintext`, `excerpt`) from a
-   * write input. Centralised here so `create` and `update` can share the
-   * exact same projection — including the "if the caller didn't supply
-   * an excerpt, derive one from the body" rule.
+   * `content`, `markdownSource`, `htmlSource`, `contentPlaintext`,
+   * `excerpt`) from a write input. Centralised here so `create` and
+   * `update` (and the integration writer) share the exact same
+   * projection — including the "if the caller didn't supply an excerpt,
+   * derive one from the body" rule, and the html sanitizer.
    */
   private projectArticleBody(
-    input:
-      | { editorMode: 'tiptap'; content: unknown }
-      | { editorMode: 'markdown'; markdownSource: string },
+    input: ArticleBodyInput,
     excerptOverride?: string,
-  ): {
-    editorMode: 'tiptap' | 'markdown';
-    content: Prisma.InputJsonValue | typeof Prisma.DbNull;
-    markdownSource: string | null;
-    contentPlaintext: string;
-    excerpt: string;
-    /**
-     * Machine-derived, ALWAYS — never the caller's `excerptOverride`.
-     * This column is what read paths serve (behind `aiSummary`), and it
-     * being exclusively app-written is what makes the refinement script
-     * safe to overwrite it.
-     */
-    derivedExcerpt: string | null;
-  } {
+  ): ProjectedArticleBody {
+    return this.projectArticleBodyWithReport(input, excerptOverride).body;
+  }
+
+  /**
+   * `projectArticleBody` plus, for html, what the sanitizer removed.
+   * THE html write chokepoint: the raw input never reaches the row —
+   * only `sanitizeArticleHtml`'s output does.
+   */
+  private projectArticleBodyWithReport(
+    input: ArticleBodyInput,
+    excerptOverride?: string,
+  ): { body: ProjectedArticleBody; htmlSanitization?: HtmlSanitizationReport } {
+    if (input.editorMode === 'html') {
+      // Linear pre-scan BEFORE the parser: size, element count, depth,
+      // inline image size and the sanitizer's worst-case expansion.
+      const limit = checkArticleHtmlLimits(input.htmlSource);
+      if (limit) {
+        throw new BadRequestException({ error: 'InvalidArticleContent', message: limit.message });
+      }
+      const clean: ArticleHtmlSanitizeResult = sanitizeArticleHtml(input.htmlSource);
+      if (!clean.html.trim()) {
+        throw new BadRequestException({
+          error: 'InvalidArticleContent',
+          message: 'Nothing would remain after removing unsupported HTML. Add some content.',
+        });
+      }
+      if (clean.html.length > MAX_HTML_SOURCE) {
+        throw new BadRequestException({
+          error: 'InvalidArticleContent',
+          message: 'The article HTML is too large.',
+        });
+      }
+      const removed = clean.removedElements + clean.removedAttributes;
+      return {
+        body: {
+          editorMode: 'html',
+          content: Prisma.DbNull,
+          markdownSource: null,
+          htmlSource: clean.html,
+          contentPlaintext: htmlToPlaintext(clean.html),
+          excerpt: excerptOverride ?? htmlExcerpt(clean.html),
+          derivedExcerpt: htmlExcerpt(clean.html) || null,
+        },
+        ...(removed > 0
+          ? {
+              htmlSanitization: {
+                removedElements: clean.removedElements,
+                removedAttributes: clean.removedAttributes,
+              },
+            }
+          : {}),
+      };
+    }
+
     if (input.editorMode === 'markdown') {
       const md = input.markdownSource;
       return {
-        editorMode: 'markdown',
-        content: Prisma.DbNull,
-        markdownSource: md,
-        contentPlaintext: markdownToPlaintext(md),
-        excerpt: excerptOverride ?? markdownExcerpt(md),
-        derivedExcerpt: markdownExcerpt(md) || null,
+        body: {
+          editorMode: 'markdown',
+          content: Prisma.DbNull,
+          markdownSource: md,
+          htmlSource: null,
+          contentPlaintext: markdownToPlaintext(md),
+          excerpt: excerptOverride ?? markdownExcerpt(md),
+          derivedExcerpt: markdownExcerpt(md) || null,
+        },
       };
     }
 
@@ -1981,12 +2144,15 @@ export class ArticlesService {
       });
     }
     return {
-      editorMode: 'tiptap',
-      content: input.content as unknown as Prisma.InputJsonValue,
-      markdownSource: null,
-      contentPlaintext: tiptapToPlaintext(input.content),
-      excerpt: excerptOverride ?? tiptapExcerpt(input.content),
-      derivedExcerpt: tiptapExcerpt(input.content) || null,
+      body: {
+        editorMode: 'tiptap',
+        content: input.content as unknown as Prisma.InputJsonValue,
+        markdownSource: null,
+        htmlSource: null,
+        contentPlaintext: tiptapToPlaintext(input.content),
+        excerpt: excerptOverride ?? tiptapExcerpt(input.content),
+        derivedExcerpt: tiptapExcerpt(input.content) || null,
+      },
     };
   }
 
@@ -2026,6 +2192,12 @@ export class ArticlesService {
    * preserved.
    */
   private deriveExcerpt(row: Article): string | null {
+    if (row.editorMode === 'html') {
+      if (typeof row.htmlSource === 'string' && row.htmlSource.length > 0) {
+        return htmlExcerpt(row.htmlSource);
+      }
+      return row.excerpt;
+    }
     if (row.editorMode === 'markdown') {
       if (typeof row.markdownSource === 'string' && row.markdownSource.length > 0) {
         return markdownExcerpt(row.markdownSource);
@@ -2178,11 +2350,11 @@ export class ArticlesService {
     if (uploadIds.length === 0) return referenced;
     const versions = await this.prisma.articleVersion.findMany({
       where: { articleId, companyId, isDraft: false },
-      select: { content: true, markdownSource: true },
+      select: { content: true, markdownSource: true, htmlSource: true },
     });
     const wanted = new Set(uploadIds);
     for (const v of versions) {
-      const ids = extractEmbeddedUploadIds(v.content ?? v.markdownSource);
+      const ids = extractEmbeddedUploadIds(v.content ?? v.markdownSource ?? v.htmlSource);
       for (const id of ids) {
         if (wanted.has(id)) referenced.add(id);
       }
@@ -2208,6 +2380,7 @@ export class ArticlesService {
     editorMode: string;
     content: Prisma.InputJsonValue | typeof Prisma.DbNull;
     markdownSource: string | null;
+    htmlSource: string | null;
     contentPlaintext: string;
     excerpt: string | null;
   } {
@@ -2222,6 +2395,7 @@ export class ArticlesService {
           ? Prisma.DbNull
           : (row.content as Prisma.InputJsonValue),
       markdownSource: row.markdownSource,
+      htmlSource: row.htmlSource,
       contentPlaintext: row.contentPlaintext,
       excerpt: row.excerpt,
     };
@@ -2250,6 +2424,7 @@ export class ArticlesService {
           ? Prisma.DbNull
           : (v.content as Prisma.InputJsonValue),
       markdownSource: v.markdownSource,
+      htmlSource: v.htmlSource,
       // Re-derived from the snapshot body, not copied: a snapshot keeps
       // the plaintext of the extractor that wrote it, so copying it back
       // would undo a later fix to the extractor (see
@@ -2270,6 +2445,9 @@ export class ArticlesService {
 
   /** `projectArticleBody`'s plaintext rule, applied to a version row. */
   private versionPlaintext(v: ArticleVersion): string {
+    if (v.editorMode === 'html') {
+      return typeof v.htmlSource === 'string' ? htmlToPlaintext(v.htmlSource) : v.contentPlaintext;
+    }
     if (v.editorMode === 'markdown') {
       return typeof v.markdownSource === 'string'
         ? markdownToPlaintext(v.markdownSource)
@@ -2280,6 +2458,11 @@ export class ArticlesService {
 
   /** `projectArticleBody`'s derived-excerpt rule, applied to a version row. */
   private versionDerivedExcerpt(v: ArticleVersion): string | null {
+    if (v.editorMode === 'html') {
+      return typeof v.htmlSource === 'string' && v.htmlSource.length > 0
+        ? htmlExcerpt(v.htmlSource) || null
+        : null;
+    }
     if (v.editorMode === 'markdown') {
       return typeof v.markdownSource === 'string' && v.markdownSource.length > 0
         ? markdownExcerpt(v.markdownSource) || null
@@ -2299,7 +2482,7 @@ export class ArticlesService {
       isDraft: v.isDraft,
       title: v.title,
       slug: v.slug,
-      editorMode: v.editorMode as 'tiptap' | 'markdown',
+      editorMode: v.editorMode as ArticleEditorMode,
       changedFields: v.changedFields,
       changedBy: v.changedBy,
       changedByName: fromIntegration ? null : nameById.get(v.changedBy) ?? null,
@@ -2322,6 +2505,7 @@ export class ArticlesService {
       visibleToClients: v.visibleToClients,
       content: v.content as Prisma.JsonValue | null,
       markdownSource: v.markdownSource,
+      htmlSource: v.htmlSource,
       contentPlaintext: v.contentPlaintext,
       excerpt: v.excerpt,
     };
@@ -2372,9 +2556,10 @@ export class ArticlesService {
       folderId: row.folderId,
       title: row.title,
       slug: row.slug,
-      editorMode: row.editorMode as 'tiptap' | 'markdown',
+      editorMode: row.editorMode as ArticleEditorMode,
       content: row.content,
       markdownSource: row.markdownSource,
+      htmlSource: row.htmlSource,
       contentPlaintext: row.contentPlaintext,
       // Serving rule (Phase 4): AI summary wins, then the maintained
       // `derivedExcerpt`; the final body re-derive covers only rows the

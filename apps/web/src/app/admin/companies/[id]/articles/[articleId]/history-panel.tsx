@@ -362,6 +362,7 @@ export function HistoryPanel({
                 editorMode={preview.editorMode}
                 content={preview.content}
                 markdownSource={preview.markdownSource}
+                htmlSource={preview.htmlSource}
                 isAdmin
                 fallbackCompanyId={companyId}
               />

@@ -123,6 +123,7 @@ function makeStubs(initial: {
               ? null
               : (d.content as unknown as Prisma.JsonValue),
           markdownSource: (d.markdownSource as string | null) ?? null,
+          htmlSource: (d.htmlSource as string | null) ?? null,
           contentPlaintext: d.contentPlaintext as string,
           excerpt: (d.excerpt as string | null) ?? null,
           derivedExcerpt: (d.derivedExcerpt as string | null) ?? null,
@@ -202,6 +203,7 @@ function makeStubs(initial: {
           if ('editorMode' in d) row.editorMode = d.editorMode as string;
           if ('markdownSource' in d)
             row.markdownSource = d.markdownSource as string | null;
+          if ('htmlSource' in d) row.htmlSource = (d.htmlSource as string | null) ?? null;
           if ('content' in d) {
             row.content =
               d.content === Prisma.DbNull || d.content === null
@@ -293,6 +295,7 @@ function makeStubs(initial: {
               ? null
               : (d.content as Prisma.JsonValue),
           markdownSource: (d.markdownSource as string | null) ?? null,
+          htmlSource: (d.htmlSource as string | null) ?? null,
           contentPlaintext: (d.contentPlaintext as string) ?? '',
           excerpt: (d.excerpt as string | null) ?? null,
           changedFields: ((d.changedFields as string[] | undefined) ?? []) as string[],
@@ -415,6 +418,7 @@ function makeStubs(initial: {
               : (d.content as Prisma.JsonValue);
         }
         if ('markdownSource' in d) next.markdownSource = (d.markdownSource as string | null) ?? null;
+        if ('htmlSource' in d) next.htmlSource = (d.htmlSource as string | null) ?? null;
         if ('contentPlaintext' in d) next.contentPlaintext = d.contentPlaintext as string;
         if ('excerpt' in d) next.excerpt = (d.excerpt as string | null) ?? null;
         if ('isDraft' in d) next.isDraft = d.isDraft as boolean;
@@ -461,6 +465,7 @@ function makeStubs(initial: {
           }
           if ('markdownSource' in d)
             next.markdownSource = (d.markdownSource as string | null) ?? null;
+          if ('htmlSource' in d) next.htmlSource = (d.htmlSource as string | null) ?? null;
           if ('contentPlaintext' in d) next.contentPlaintext = d.contentPlaintext as string;
           if ('excerpt' in d) next.excerpt = (d.excerpt as string | null) ?? null;
           if ('isDraft' in d) next.isDraft = d.isDraft as boolean;
@@ -632,6 +637,7 @@ describe('ArticlesService', () => {
         slug: 'howto',
         editorMode: 'tiptap',
         markdownSource: null,
+        htmlSource: null,
         content: {} as Prisma.JsonValue,
         contentPlaintext: '',
         excerpt: null,
@@ -669,6 +675,7 @@ describe('ArticlesService', () => {
         slug: 'howto',
         editorMode: 'tiptap',
         markdownSource: null,
+        htmlSource: null,
         content: {} as Prisma.JsonValue,
         contentPlaintext: '',
         excerpt: null,
@@ -756,6 +763,7 @@ describe('ArticlesService', () => {
         slug: 't',
         editorMode: 'markdown',
         markdownSource: '# A',
+        htmlSource: null,
         content: null,
         contentPlaintext: 'A',
         excerpt: 'A',
@@ -797,6 +805,7 @@ describe('ArticlesService', () => {
         slug: 't',
         editorMode: 'markdown',
         markdownSource: 'x',
+        htmlSource: null,
         content: null,
         contentPlaintext: 'x',
         excerpt: null,
@@ -831,6 +840,7 @@ describe('ArticlesService', () => {
         slug: 't',
         editorMode: 'markdown',
         markdownSource: '# A',
+        htmlSource: null,
         content: null,
         contentPlaintext: 'A',
         excerpt: 'A',
@@ -981,6 +991,7 @@ describe('ArticlesService', () => {
         slug: 'x',
         editorMode: 'tiptap',
         markdownSource: null,
+        htmlSource: null,
         content: {} as Prisma.JsonValue,
         contentPlaintext: '',
         excerpt: null,
@@ -1013,6 +1024,7 @@ describe('ArticlesService', () => {
         slug: 'internal',
         editorMode: 'tiptap',
         markdownSource: null,
+        htmlSource: null,
         content: {} as Prisma.JsonValue,
         contentPlaintext: '',
         excerpt: null,
@@ -1045,6 +1057,7 @@ describe('ArticlesService', () => {
         slug: 'internal',
         editorMode: 'tiptap',
         markdownSource: null,
+        htmlSource: null,
         content: {} as Prisma.JsonValue,
         contentPlaintext: '',
         excerpt: null,
@@ -1099,6 +1112,7 @@ describe('ArticlesService', () => {
         slug: 'x',
         editorMode: 'tiptap',
         markdownSource: null,
+        htmlSource: null,
         content: {} as Prisma.JsonValue,
         contentPlaintext: '',
         excerpt: null,
@@ -1139,6 +1153,7 @@ describe('ArticlesService', () => {
         slug: 'doomed',
         editorMode: 'tiptap',
         markdownSource: null,
+        htmlSource: null,
         content: {} as Prisma.JsonValue,
         contentPlaintext: '',
         excerpt: null,
@@ -1301,6 +1316,7 @@ describe('ArticlesService', () => {
         editorMode: 'markdown',
         content: null,
         markdownSource: historyBody,
+        htmlSource: null,
         contentPlaintext: 'old',
         excerpt: null,
         changedFields: ['markdownSource'],
@@ -1368,6 +1384,7 @@ describe('ArticlesService', () => {
         slug: 'original',
         editorMode: 'tiptap',
         markdownSource: null,
+        htmlSource: null,
         content: doc('original body') as unknown as Prisma.JsonValue,
         contentPlaintext: 'original body',
         excerpt: 'original body',
@@ -1400,6 +1417,7 @@ describe('ArticlesService', () => {
         editorMode: 'tiptap',
         content: doc('original body') as unknown as Prisma.JsonValue,
         markdownSource: null,
+        htmlSource: null,
         contentPlaintext: 'original body',
         excerpt: 'original body',
         changedFields: ['title', 'content'],
@@ -2428,5 +2446,162 @@ describe('never-published drafts — "Save draft" on a new article (#117)', () =
     );
     expect(created).toMatchObject({ hasDraft: false, isPublished: true });
     expect(versions[0]).toMatchObject({ isDraft: false, changeReason: 'initial version' });
+  });
+});
+
+describe('html editor mode', () => {
+  function service(initial: Parameters<typeof makeStubs>[0] = {}) {
+    const stubs = makeStubs(initial);
+    const svc = new ArticlesService(
+      stubs.prisma as never,
+      stubs.audit as never,
+      stubs.stars as never,
+      stubs.uploads as never,
+      stubs.relations as never,
+      { isAutoSummariesEnabled: async () => false } as never,
+      { enqueueArticleSummary: async () => 'job-1' } as never,
+    );
+    return { svc, ...stubs };
+  }
+
+  async function createHtml(svc: ArticlesService, htmlSource: string) {
+    return svc.create(actor(), 'c-1', { editorMode: 'html', title: 'HTML post', htmlSource } as never, meta());
+  }
+
+  it('stores only the sanitised HTML and reports removal counts, not content', async () => {
+    const { svc, articles, versions } = service();
+    const created = await createHtml(
+      svc,
+      '<h2 id="intro">Intro</h2><p onclick="steal()">Hello <b>there</b></p><script>alert(1)</script>',
+    );
+    expect(created.editorMode).toBe('html');
+    expect(created.content).toBeNull();
+    expect(created.markdownSource).toBeNull();
+    expect(created.htmlSource).toBe('<h2 id="ws-h-intro">Intro</h2><p>Hello <b>there</b></p>');
+    expect(articles[0]!.htmlSource).toBe(created.htmlSource);
+    expect(versions[0]!.htmlSource).toBe(created.htmlSource);
+    expect(created.contentPlaintext).toBe('Intro\nHello there');
+    expect(created.htmlSanitization).toEqual({ removedElements: 1, removedAttributes: 1 });
+    expect(JSON.stringify(created.htmlSanitization)).not.toContain('steal');
+  });
+
+  it('omits the removal report when nothing was removed', async () => {
+    const { svc } = service();
+    const created = await createHtml(svc, '<p>clean</p>');
+    expect(created.htmlSanitization).toBeUndefined();
+  });
+
+  it('rejects HTML that sanitises to nothing', async () => {
+    const { svc } = service();
+    await expect(createHtml(svc, '<script>alert(1)</script>')).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('sanitises on update and reports counts', async () => {
+    const { svc, articles } = service();
+    const created = await createHtml(svc, '<p>v1</p>');
+    const updated = await svc.update(
+      actor(),
+      'c-1',
+      created.id,
+      { htmlSource: '<p style="position: fixed; color: red">v2</p><iframe src="https://evil.example/x"></iframe>' },
+      meta(),
+    );
+    expect(updated.htmlSource).toBe('<p style="color: red">v2</p>');
+    expect(updated.htmlSanitization).toEqual({ removedElements: 1, removedAttributes: 1 });
+    expect(articles[0]!.htmlSource).toBe('<p style="color: red">v2</p>');
+  });
+
+  it('sanitises autosave drafts too', async () => {
+    const { svc, versions } = service();
+    const created = await createHtml(svc, '<p>v1</p>');
+    await svc.update(actor(), 'c-1', created.id, { htmlSource: '<p>v2<img src=x onerror=alert(1)></p>', draft: true }, meta());
+    const draft = versions.find((v) => v.isDraft)!;
+    expect(draft.htmlSource).toBe('<p>v2<img src="x" /></p>');
+  });
+
+  it('refuses htmlSource on a non-html article unless the switch is explicit', async () => {
+    const { svc, articles } = service();
+    const created = await svc.create(actor(), 'c-1', { title: 'Rich', content: doc('x') } as never, meta());
+    await expect(
+      svc.update(actor(), 'c-1', created.id, { htmlSource: '<p>x</p>' }, meta()),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    const switched = await svc.update(
+      actor(),
+      'c-1',
+      created.id,
+      { editorMode: 'html', htmlSource: '<p>now html</p>' },
+      meta(),
+    );
+    expect(switched.editorMode).toBe('html');
+    expect(articles[0]!.content).toBeNull();
+    expect(articles[0]!.markdownSource).toBeNull();
+    expect(articles[0]!.htmlSource).toBe('<p>now html</p>');
+  });
+
+  it('refuses a markdown or tiptap body on an html article unless the switch is explicit', async () => {
+    const { svc, articles } = service();
+    const created = await createHtml(svc, '<p>x</p>');
+    await expect(
+      svc.update(actor(), 'c-1', created.id, { markdownSource: '# md' }, meta()),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    await expect(
+      svc.update(actor(), 'c-1', created.id, { content: doc('rt') } as never, meta()),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    await svc.update(actor(), 'c-1', created.id, { editorMode: 'markdown', markdownSource: '# md' }, meta());
+    expect(articles[0]!.htmlSource).toBeNull();
+    expect(articles[0]!.markdownSource).toBe('# md');
+  });
+
+  it('refuses a Markdown-only caller (rejectIfHtml) on an html article, even with an explicit switch (L5)', async () => {
+    const { svc, articles } = service();
+    const created = await createHtml(svc, '<p>keep my layout</p>');
+    await expect(
+      svc.update(
+        actor(),
+        'c-1',
+        created.id,
+        { editorMode: 'markdown', markdownSource: '# md', rejectIfHtml: true },
+        meta(),
+      ),
+    ).rejects.toThrow(/HTML mode/);
+    expect(articles[0]!.editorMode).toBe('html');
+    expect(articles[0]!.htmlSource).toBe('<p>keep my layout</p>');
+  });
+
+  it('lets a rejectIfHtml caller still update a markdown article', async () => {
+    const { svc, articles } = service();
+    const created = await svc.create(actor(), 'c-1', { editorMode: 'markdown', title: 'M', markdownSource: 'a' } as never, meta());
+    await svc.update(actor(), 'c-1', created.id, { editorMode: 'markdown', markdownSource: 'b', rejectIfHtml: true }, meta());
+    expect(articles[0]!.markdownSource).toBe('b');
+  });
+
+  it('refuses over-deep, over-large and over-image-limit HTML before sanitising (L2)', async () => {
+    const { svc } = service();
+    const deep = '<div>'.repeat(250) + 'x' + '</div>'.repeat(250);
+    await expect(createHtml(svc, deep)).rejects.toThrow(/nested/i);
+    const many = '<p>x</p>'.repeat(25_000);
+    await expect(createHtml(svc, many)).rejects.toThrow(/elements/);
+    const img = `<img src="data:image/png;base64,${'A'.repeat(2 * 1024 * 1024 + 4)}">`;
+    await expect(createHtml(svc, img)).rejects.toThrow(/image/i);
+  });
+
+  it('restores an html version back through the sanitiser', async () => {
+    const { svc, articles, versions } = service();
+    const created = await createHtml(svc, '<p>first</p>');
+    await svc.update(actor(), 'c-1', created.id, { htmlSource: '<p>second</p>' }, meta());
+    // Simulate a version stored under an older, wider policy: restore
+    // must still clean it on the way back in.
+    versions.find((v) => v.version === 1)!.htmlSource = '<p>first</p><script>alert(1)</script>';
+    const restored = await svc.restoreVersion(actor(), 'c-1', created.id, 1, meta());
+    expect(restored.editorMode).toBe('html');
+    expect(articles[0]!.htmlSource).toBe('<p>first</p>');
+    expect(restored.htmlSanitization).toEqual({ removedElements: 1, removedAttributes: 0 });
+  });
+
+  it('serves html versions in version detail', async () => {
+    const { svc } = service();
+    const created = await createHtml(svc, '<p>first</p>');
+    const detail = await svc.getVersion(actor(), 'c-1', created.id, 1);
+    expect(detail).toMatchObject({ editorMode: 'html', htmlSource: '<p>first</p>', markdownSource: null });
   });
 });

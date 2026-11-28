@@ -12,6 +12,7 @@
  * import this from a React Server Component or from `apps/api`.
  */
 export * from './accept-match.js';
+export * from './article-html-purify.js';
 export * from './chat-stream.js';
 export * from './client-id.js';
 export * from './clipboard.js';

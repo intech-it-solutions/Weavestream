@@ -1,6 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { z } from 'zod';
-import { tiptapDocToMarkdown } from '@weavestream/shared';
+import { htmlToPlaintext, tiptapDocToMarkdown } from '@weavestream/shared';
 import type { GetArticleToolInput, GetArticleToolOutput } from '@weavestream/shared';
 import { ArticlesService } from '../../articles/articles.service.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
@@ -58,12 +58,22 @@ export class GetArticleAiTool implements AiReadTool {
     const article = await this.articles.getById(ctx.actor, companyId, input.article_id);
 
     // Structure-preserving body: markdown articles verbatim, Tiptap
-    // articles through the shared JSON walker; plaintext only as the
-    // last-resort fallback for docs the walker can't render.
+    // articles through the shared JSON walker, plaintext as the
+    // last-resort fallback. HTML articles are NEVER handed to the model
+    // as markup: hidden spans, alt/title text and data: URIs are places
+    // to smuggle instructions, so the model gets only the visible text
+    // (`htmlToPlaintext`), marked `bodyFormat: 'html-text'`. A
+    // `patch_article` edit is still applied to the stored HTML, where it
+    // must match one verbatim text run; anything else fails safely and
+    // the result is re-sanitised on write. The body is article DATA,
+    // delimited by the tool-result framing like every other output (§7).
+    const isHtml = article.editorMode === 'html';
     const body =
       article.editorMode === 'markdown'
         ? (article.markdownSource ?? '')
-        : tiptapDocToMarkdown(article.content) || article.contentPlaintext;
+        : isHtml
+          ? (article.htmlSource ? htmlToPlaintext(article.htmlSource) : article.contentPlaintext)
+          : tiptapDocToMarkdown(article.content) || article.contentPlaintext;
 
     // Cursor validation — strictly AFTER authorization, above.
     let offset = 0;
@@ -101,6 +111,7 @@ export class GetArticleAiTool implements AiReadTool {
       id: article.id,
       title: article.title,
       markdown,
+      ...(isHtml ? { bodyFormat: 'html-text' as const } : {}),
       revision: article.revision,
       href: entityHrefFor({
         kind: 'article',

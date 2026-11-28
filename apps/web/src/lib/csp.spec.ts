@@ -76,11 +76,11 @@ describe('buildCsp — /m (static PWA bundle)', () => {
     expect(directive(policy(p), 'manifest-src')).toBe("manifest-src 'self'");
   });
 
-  // Phase 0 has no image consumer. Camera previews and the MFA QR both
-  // arrive in Phase 2 and must widen this deliberately, with a changelog
-  // entry — not inherit a scheme granted early "just in case".
-  it.each(paths)('%s grants img-src exactly self — no blob:, no data:', (p) => {
-    expect(directive(policy(p), 'img-src')).toBe("img-src 'self'");
+  // data: was widened deliberately for article html inline images (D1,
+  // recorded in the security changelog). Camera previews must widen this
+  // with their own entry — blob: is still not granted.
+  it.each(paths)('%s grants img-src exactly self + data: — no blob:, no remote hosts', (p) => {
+    expect(directive(policy(p), 'img-src')).toBe("img-src 'self' data:");
   });
 
   it.each(paths)('%s keeps style-src unsafe-inline (diagrams need it)', (p) => {
@@ -112,8 +112,8 @@ describe('buildCsp — desktop app', () => {
     expect(csp).toContain("'strict-dynamic'");
   });
 
-  it.each(paths)('%s keeps img-src free of blob: and data:', (p) => {
-    expect(directive(policy(p), 'img-src')).toBe("img-src 'self'");
+  it.each(paths)('%s grants img-src exactly self + data: (article inline images), no blob:', (p) => {
+    expect(directive(policy(p), 'img-src')).toBe("img-src 'self' data:");
   });
 
   // Previously unasserted, and now load-bearing: Mermaid inserts a
@@ -144,6 +144,16 @@ describe('buildCsp — desktop app', () => {
 
 describe('buildCsp — invariants across both branches', () => {
   const everywhere = ['/', '/m/app', '/me', '/m'];
+
+  it.each(everywhere)('%s frames only the allowlisted article video hosts', (p) => {
+    const csp = buildCsp({ pathname: p, nonce: 'n', isDev: false, isHttps: true });
+    const frameSrc = csp.split('; ').find((d) => d.startsWith('frame-src '));
+    expect(frameSrc).toBe(
+      'frame-src https://www.youtube.com/embed/ https://www.youtube-nocookie.com/embed/ https://player.vimeo.com/video/',
+    );
+    // Never same-origin: no 'self', no wildcard, https only.
+    expect(frameSrc).not.toMatch(/'self'|\*|http:|data:|blob:/);
+  });
 
   it.each(everywhere)('%s locks down object/frame/base/form', (p) => {
     const csp = policy(p);

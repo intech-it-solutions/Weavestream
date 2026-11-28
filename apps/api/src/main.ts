@@ -17,6 +17,8 @@ import { AuditLogService } from './audit/audit.service.js';
 import { AUDIT_ACTIONS } from './audit/audit-actions.js';
 import { topologyWarnings } from '@weavestream/shared/server';
 import { startInternalListener } from './common/internal-listener.js';
+import { articleWriteBodyParser } from './common/article-body-limit.js';
+import { cookieNames } from './auth/cookies.js';
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule, {
@@ -133,6 +135,13 @@ async function bootstrap() {
   // mirrors the `MAX_MARKDOWN_SOURCE` ceiling (500 KB) plus headroom for
   // its verbose Tiptap representation, while still keeping the API
   // safely bounded against unbounded payloads.
+  // Article create/update alone get a larger limit for 8 MB html
+  // sources (see `common/article-body-limit.ts`); registered first so the
+  // global 2 MB parser below skips a body it has already read.
+  // Only for requests that carry a credential-shaped cookie/bearer (a
+  // cheap pre-filter, not auth), so an anonymous request stays at 2 MB.
+  const authCookies = cookieNames(app.get(EnvService));
+  app.use(articleWriteBodyParser({ credentialCookies: [authCookies.access, authCookies.session] }));
   app.useBodyParser('json', { limit: '2mb' });
   app.useBodyParser('urlencoded', { extended: true, limit: '2mb' });
 
