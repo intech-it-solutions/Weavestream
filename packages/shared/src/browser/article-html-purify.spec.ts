@@ -161,7 +161,7 @@ describe('createArticleHtmlSanitizer', () => {
   });
 
   it('drops an iframe whose source is the app origin itself (D2)', () => {
-    const host = ARTICLE_HTML_ALLOWLIST.iframeSources[0];
+    const host = ARTICLE_HTML_ALLOWLIST.iframeSources[0]!;
     const sameOrigin = createArticleHtmlSanitizer(
       createDOMPurify(window) as unknown as ArticleHtmlPurifier,
       { appOrigin: `https://${host.host}` },
