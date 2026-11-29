@@ -98,7 +98,7 @@ describeIfDb('uploads: client access to files in hidden FILE fields (DB integrat
     await prisma.$connect();
     await cleanup();
     await prisma.company.create({
-      data: { id: COMPANY, name: 'Uploads Client Files Spec Co', slug: 'uploads-client-files-spec' },
+      data: { id: COMPANY, name: 'Uploads Client Files Spec Co', slug: 'uploads-client-files-spec', portalEnabled: true },
     });
     await prisma.assetLayout.create({
       data: {
@@ -109,7 +109,7 @@ describeIfDb('uploads: client access to files in hidden FILE fields (DB integrat
         color: '#0d7d72',
         fields: {
           create: [
-            { id: FIELD_VISIBLE, name: 'Visible docs', slug: 'visible_docs', fieldType: 'FILE', position: 0 },
+            { id: FIELD_VISIBLE, name: 'Visible docs', slug: 'visible_docs', fieldType: 'FILE', position: 0, visibleToClients: true },
             {
               id: FIELD_HIDDEN,
               name: 'Hidden docs',
@@ -124,6 +124,7 @@ describeIfDb('uploads: client access to files in hidden FILE fields (DB integrat
               slug: 'archived_docs',
               fieldType: 'FILE',
               position: 2,
+              visibleToClients: true,
               archivedAt: new Date('2026-01-01T00:00:00Z'),
             },
           ],
@@ -131,10 +132,10 @@ describeIfDb('uploads: client access to files in hidden FILE fields (DB integrat
       },
     });
     await prisma.asset.create({
-      data: { id: ASSET, companyId: COMPANY, assetLayoutId: LAYOUT, name: 'Spec asset' },
+      data: { id: ASSET, companyId: COMPANY, assetLayoutId: LAYOUT, visibleToClients: true, name: 'Spec asset' },
     });
     await prisma.asset.create({
-      data: { id: OTHER_ASSET, companyId: COMPANY, assetLayoutId: LAYOUT, name: 'Other spec asset' },
+      data: { id: OTHER_ASSET, companyId: COMPANY, assetLayoutId: LAYOUT, visibleToClients: true, name: 'Other spec asset' },
     });
     const row = (uploadId: string, over: Partial<Prisma.UploadUncheckedCreateInput> = {}) => ({
       id: uploadId,
@@ -155,15 +156,15 @@ describeIfDb('uploads: client access to files in hidden FILE fields (DB integrat
         row(U.inVisible),
         row(U.inBoth),
         row(U.inArchived),
-        row(U.panel),
-        row(U.removedFromHidden),
-        row(U.removedFromVisible),
+        row(U.panel, { visibleToClients: true }),
+        row(U.removedFromHidden, { visibleToClients: true }),
+        row(U.removedFromVisible, { visibleToClients: true }),
         row(U.upperInHidden),
         row(U.upperInVisible),
-        row(U.upperRemovedFromHidden),
+        row(U.upperRemovedFromHidden, { visibleToClients: true }),
         row(U.mixedInHidden),
-        row(U.removedFromArchived),
-        row(U.removedFromDeleted),
+        row(U.removedFromArchived, { visibleToClients: true }),
+        row(U.removedFromDeleted, { visibleToClients: true }),
         row(U.heldByOtherAssetHidden),
         row(U.unlinkedOwn, { attachedToId: null, uploaderId: null }),
       ],
@@ -281,14 +282,16 @@ describeIfDb('uploads: client access to files in hidden FILE fields (DB integrat
     expect(await uploads.withheldByFields(id('c0ff'), all)).toEqual(new Set());
   });
 
-  it('keeps the files of an archived asset readable as before', async () => {
-    await prisma.asset.update({ where: { id: ASSET }, data: { archivedAt: new Date() } });
+  it.each([
+    ['archived', { archivedAt: new Date('2026-01-01T00:00:00Z') }],
+    ['not shown', { visibleToClients: false }],
+  ])('denies a client every file of an asset that is %s', async (_n, change) => {
+    await prisma.asset.update({ where: { id: ASSET }, data: change });
     try {
-      expect(await readable(U.panel, CLIENT)).toBe(true);
-      expect(await readable(U.inVisible, CLIENT)).toBe(true);
-      expect(await readable(U.inHidden, CLIENT)).toBe(false);
+      for (const uploadId of Object.values(U)) expect(await readable(uploadId, CLIENT)).toBe(false);
+      expect((await uploads.listPhotos(COMPANY, { actor: CLIENT, limit: 50 })).items).toEqual([]);
     } finally {
-      await prisma.asset.update({ where: { id: ASSET }, data: { archivedAt: null } });
+      await prisma.asset.update({ where: { id: ASSET }, data: { archivedAt: null, visibleToClients: true } });
     }
   });
 

@@ -84,8 +84,8 @@ describeIfDb('folder client visibility (DB integration)', () => {
     await prisma.$connect();
     await prisma.company.createMany({
       data: [
-        { id: A, name: 'Folders Spec Co A', slug: 'phase2b-folders-spec-a' },
-        { id: B, name: 'Folders Spec Co B', slug: 'phase2b-folders-spec-b' },
+        { id: A, name: 'Folders Spec Co A', slug: 'phase2b-folders-spec-a', portalEnabled: true },
+        { id: B, name: 'Folders Spec Co B', slug: 'phase2b-folders-spec-b', portalEnabled: true },
       ],
     });
     await prisma.folder.createMany({

@@ -138,8 +138,8 @@ describeIfDb('assets CSV export (DB integration)', () => {
     await cleanup();
     await prisma.company.createMany({
       data: [
-        { id: COMPANY, name: 'Asset Export Spec Co', slug: 'asset-export-spec' },
-        { id: OTHER_COMPANY, name: 'Asset Export Spec Other Co', slug: 'asset-export-spec-other' },
+        { id: COMPANY, name: 'Asset Export Spec Co', slug: 'asset-export-spec', portalEnabled: true },
+        { id: OTHER_COMPANY, name: 'Asset Export Spec Other Co', slug: 'asset-export-spec-other', portalEnabled: true },
       ],
     });
     await prisma.tag.create({ data: { id: TAG, name: 'Exportspec', nameLower: 'exportspec' } });
@@ -152,15 +152,15 @@ describeIfDb('assets CSV export (DB integration)', () => {
         color: '#0d7d72',
         fields: {
           create: [
-            { id: F.hostname, name: 'Hostname', slug: 'hostname', fieldType: 'TEXT', position: 0, isPrimary: true, showInTable: true },
-            { id: F.serial, name: 'Serial', slug: 'serial', fieldType: 'TEXT', position: 1, showInTable: true },
-            { id: F.count, name: 'Count', slug: 'count', fieldType: 'NUMBER', position: 2, showInTable: true },
-            { id: F.managed, name: 'Managed', slug: 'managed', fieldType: 'BOOLEAN', position: 3, showInTable: true },
-            { id: F.vault, name: 'Vault', slug: 'vault', fieldType: 'VAULTWARDEN_LINK', position: 4, showInTable: true },
-            { id: F.links, name: 'Links', slug: 'links', fieldType: 'ASSET_REFERENCE', position: 5, showInTable: true },
-            { id: F.tags, name: 'Tags', slug: 'tags', fieldType: 'TAGS', position: 6 },
-            { id: F.docs, name: 'Docs', slug: 'docs', fieldType: 'FILE', position: 7 },
-            { id: F.notes, name: 'Notes', slug: 'notes', fieldType: 'RICH_TEXT', position: 8 },
+            { id: F.hostname, name: 'Hostname', slug: 'hostname', fieldType: 'TEXT', position: 0, visibleToClients: true, isPrimary: true, showInTable: true },
+            { id: F.serial, name: 'Serial', slug: 'serial', fieldType: 'TEXT', position: 1, visibleToClients: true, showInTable: true },
+            { id: F.count, name: 'Count', slug: 'count', fieldType: 'NUMBER', position: 2, visibleToClients: true, showInTable: true },
+            { id: F.managed, name: 'Managed', slug: 'managed', fieldType: 'BOOLEAN', position: 3, visibleToClients: true, showInTable: true },
+            { id: F.vault, name: 'Vault', slug: 'vault', fieldType: 'VAULTWARDEN_LINK', position: 4, visibleToClients: true, showInTable: true },
+            { id: F.links, name: 'Links', slug: 'links', fieldType: 'ASSET_REFERENCE', position: 5, visibleToClients: true, showInTable: true },
+            { id: F.tags, name: 'Tags', slug: 'tags', fieldType: 'TAGS', position: 6, visibleToClients: true },
+            { id: F.docs, name: 'Docs', slug: 'docs', fieldType: 'FILE', position: 7, visibleToClients: true },
+            { id: F.notes, name: 'Notes', slug: 'notes', fieldType: 'RICH_TEXT', position: 8, visibleToClients: true },
             {
               id: F.internal,
               name: 'Internal',
@@ -182,16 +182,16 @@ describeIfDb('assets CSV export (DB integration)', () => {
         color: '#0d7d72',
         fields: {
           create: [
-            { id: F.bulkName, name: 'Name', slug: 'name', fieldType: 'TEXT', position: 0, isPrimary: true },
-            { id: F.bulkTags, name: 'Tags', slug: 'tags', fieldType: 'TAGS', position: 1 },
+            { id: F.bulkName, name: 'Name', slug: 'name', fieldType: 'TEXT', position: 0, visibleToClients: true, isPrimary: true },
+            { id: F.bulkTags, name: 'Tags', slug: 'tags', fieldType: 'TAGS', position: 1, visibleToClients: true },
           ],
         },
       },
     });
     await prisma.asset.createMany({
       data: [
-        { id: A.alpha, companyId: COMPANY, assetLayoutId: DEVICES, name: 'Alpha' },
-        { id: A.bravo, companyId: COMPANY, assetLayoutId: DEVICES, name: 'Bravo' },
+        { id: A.alpha, companyId: COMPANY, assetLayoutId: DEVICES, visibleToClients: true, name: 'Alpha' },
+        { id: A.bravo, companyId: COMPANY, assetLayoutId: DEVICES, visibleToClients: true, name: 'Bravo' },
         {
           id: A.charlie,
           companyId: COMPANY,
@@ -199,7 +199,7 @@ describeIfDb('assets CSV export (DB integration)', () => {
           name: 'Charlie',
           archivedAt: new Date('2026-01-02T03:04:05Z'),
         },
-        { id: A.other, companyId: OTHER_COMPANY, assetLayoutId: DEVICES, name: 'Alpha other' },
+        { id: A.other, companyId: OTHER_COMPANY, assetLayoutId: DEVICES, visibleToClients: true, name: 'Alpha other' },
       ],
     });
     const v = (assetId: string, assetFieldId: string, value: unknown, companyId = COMPANY) => ({

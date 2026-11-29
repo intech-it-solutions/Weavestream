@@ -139,8 +139,8 @@ describeIfDb('assets list q search (DB integration)', () => {
     await cleanup();
     await prisma.company.createMany({
       data: [
-        { id: COMPANY, name: 'Asset Search Spec Co', slug: 'asset-search-spec' },
-        { id: OTHER_COMPANY, name: 'Asset Search Spec Other Co', slug: 'asset-search-spec-other' },
+        { id: COMPANY, name: 'Asset Search Spec Co', slug: 'asset-search-spec', portalEnabled: true },
+        { id: OTHER_COMPANY, name: 'Asset Search Spec Other Co', slug: 'asset-search-spec-other', portalEnabled: true },
       ],
     });
     await prisma.tag.create({ data: { id: TAG, name: 'Corenetspec', nameLower: 'corenetspec' } });
@@ -153,15 +153,16 @@ describeIfDb('assets list q search (DB integration)', () => {
         color: '#0d7d72',
         fields: {
           create: [
-            { id: F.serial, name: 'Serial', slug: 'serial', fieldType: 'TEXT', position: 0 },
-            { id: F.assetNumber, name: 'Asset number', slug: 'asset_number', fieldType: 'NUMBER', position: 1 },
-            { id: F.ip, name: 'IP', slug: 'ip', fieldType: 'IP_ADDRESS', position: 2 },
+            { id: F.serial, name: 'Serial', slug: 'serial', fieldType: 'TEXT', position: 0, visibleToClients: true },
+            { id: F.assetNumber, name: 'Asset number', slug: 'asset_number', fieldType: 'NUMBER', position: 1, visibleToClients: true },
+            { id: F.ip, name: 'IP', slug: 'ip', fieldType: 'IP_ADDRESS', position: 2, visibleToClients: true },
             {
               id: F.vendor,
               name: 'Vendor',
               slug: 'vendor',
               fieldType: 'DROPDOWN',
               position: 3,
+              visibleToClients: true,
               options: { choices: [{ slug: 'contoso', label: 'Contoso' }], allowOther: false },
             },
             {
@@ -170,11 +171,12 @@ describeIfDb('assets list q search (DB integration)', () => {
               slug: 'os',
               fieldType: 'MULTISELECT',
               position: 4,
+              visibleToClients: true,
               options: { choices: [{ slug: 'win11', label: 'Windows Eleven' }] },
             },
-            { id: F.tags, name: 'Tags', slug: 'tags', fieldType: 'TAGS', position: 5 },
-            { id: F.docs, name: 'Docs', slug: 'docs', fieldType: 'FILE', position: 6 },
-            { id: F.warranty, name: 'Warranty', slug: 'warranty', fieldType: 'DATE', position: 7 },
+            { id: F.tags, name: 'Tags', slug: 'tags', fieldType: 'TAGS', position: 5, visibleToClients: true },
+            { id: F.docs, name: 'Docs', slug: 'docs', fieldType: 'FILE', position: 6, visibleToClients: true },
+            { id: F.warranty, name: 'Warranty', slug: 'warranty', fieldType: 'DATE', position: 7, visibleToClients: true },
             {
               id: F.internalNote,
               name: 'Internal note',
@@ -195,21 +197,21 @@ describeIfDb('assets list q search (DB integration)', () => {
         icon: 'dns',
         color: '#0d7d72',
         fields: {
-          create: [{ id: F.secret, name: 'Secret', slug: 'secret', fieldType: 'TEXT', position: 0 }],
+          create: [{ id: F.secret, name: 'Secret', slug: 'secret', fieldType: 'TEXT', position: 0, visibleToClients: true }],
         },
       },
     });
     await prisma.asset.createMany({
       data: [
-        { id: A.laptop, companyId: COMPANY, assetLayoutId: DEVICES, name: 'Laptop one' },
-        { id: A.underscore, companyId: COMPANY, assetLayoutId: DEVICES, name: 'Laptop two' },
-        { id: A.lookalike, companyId: COMPANY, assetLayoutId: DEVICES, name: 'Laptop three' },
-        { id: A.percent, companyId: COMPANY, assetLayoutId: DEVICES, name: 'Uptime box' },
-        { id: A.legacyTags, companyId: COMPANY, assetLayoutId: DEVICES, name: 'Legacy tagged' },
-        { id: A.unindexed, companyId: COMPANY, assetLayoutId: DEVICES, name: 'Zebra_Printer' },
-        { id: A.unindexedLookalike, companyId: COMPANY, assetLayoutId: DEVICES, name: 'ZebraXPrinter' },
-        { id: A.other, companyId: OTHER_COMPANY, assetLayoutId: DEVICES, name: 'Other laptop' },
-        { id: A.hidden, companyId: COMPANY, assetLayoutId: HIDE, name: 'Hide target' },
+        { id: A.laptop, companyId: COMPANY, assetLayoutId: DEVICES, visibleToClients: true, name: 'Laptop one' },
+        { id: A.underscore, companyId: COMPANY, assetLayoutId: DEVICES, visibleToClients: true, name: 'Laptop two' },
+        { id: A.lookalike, companyId: COMPANY, assetLayoutId: DEVICES, visibleToClients: true, name: 'Laptop three' },
+        { id: A.percent, companyId: COMPANY, assetLayoutId: DEVICES, visibleToClients: true, name: 'Uptime box' },
+        { id: A.legacyTags, companyId: COMPANY, assetLayoutId: DEVICES, visibleToClients: true, name: 'Legacy tagged' },
+        { id: A.unindexed, companyId: COMPANY, assetLayoutId: DEVICES, visibleToClients: true, name: 'Zebra_Printer' },
+        { id: A.unindexedLookalike, companyId: COMPANY, assetLayoutId: DEVICES, visibleToClients: true, name: 'ZebraXPrinter' },
+        { id: A.other, companyId: OTHER_COMPANY, assetLayoutId: DEVICES, visibleToClients: true, name: 'Other laptop' },
+        { id: A.hidden, companyId: COMPANY, assetLayoutId: HIDE, visibleToClients: true, name: 'Hide target' },
       ],
     });
     const v = (assetId: string, assetFieldId: string, value: unknown, companyId = COMPANY) => ({

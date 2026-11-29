@@ -98,7 +98,6 @@ const ALLOWED: string[] = [
   U.visibleArticle,
   U.embeddedUnlinkedArticle,
   U.visiblePassword,
-  U.ownUnlinked,
   U.visibleAssetField,
   U.panelHeldHiddenOnlyInOtherCompany,
   U.embeddedInHtmlArticle,
@@ -184,8 +183,8 @@ describeIfDb('search: client upload visibility (DB integration, M3)', () => {
     });
     await prisma.company.createMany({
       data: [
-        { id: CO, name: 'Search Client Uploads Spec Co', slug: 'search-client-uploads-spec' },
-        { id: CO2, name: 'Search Client Uploads Spec Other Co', slug: 'search-client-uploads-spec-other' },
+        { id: CO, name: 'Search Client Uploads Spec Co', slug: 'search-client-uploads-spec', portalEnabled: true },
+        { id: CO2, name: 'Search Client Uploads Spec Other Co', slug: 'search-client-uploads-spec-other', portalEnabled: true },
       ],
     });
     await prisma.assetLayout.create({
@@ -197,17 +196,17 @@ describeIfDb('search: client upload visibility (DB integration, M3)', () => {
         color: '#0d7d72',
         fields: {
           create: [
-            { id: F_VISIBLE, name: 'Visible docs', slug: 'visible_docs', fieldType: 'FILE', position: 0 },
+            { id: F_VISIBLE, name: 'Visible docs', slug: 'visible_docs', fieldType: 'FILE', position: 0, visibleToClients: true },
             { id: F_HIDDEN, name: 'Hidden docs', slug: 'hidden_docs', fieldType: 'FILE', position: 1, visibleToClients: false },
-            { id: F_ARCHIVED, name: 'Archived docs', slug: 'archived_docs', fieldType: 'FILE', position: 2, archivedAt: new Date('2026-01-01T00:00:00Z') },
+            { id: F_ARCHIVED, name: 'Archived docs', slug: 'archived_docs', fieldType: 'FILE', position: 2, visibleToClients: true, archivedAt: new Date('2026-01-01T00:00:00Z') },
           ],
         },
       },
     });
     await prisma.asset.createMany({
       data: [
-        { id: ASSET, companyId: CO, assetLayoutId: LAYOUT, name: 'Spec asset' },
-        { id: ASSET_OTHER_CO, companyId: CO2, assetLayoutId: LAYOUT, name: 'Other company asset' },
+        { id: ASSET, companyId: CO, assetLayoutId: LAYOUT, visibleToClients: true, name: 'Spec asset' },
+        { id: ASSET_OTHER_CO, companyId: CO2, assetLayoutId: LAYOUT, visibleToClients: true, name: 'Other company asset' },
       ],
     });
 
@@ -282,8 +281,8 @@ describeIfDb('search: client upload visibility (DB integration, M3)', () => {
       data: [
         file(U.inVisibleField, 'in visible field'),
         file(U.inHiddenField, 'in hidden field'),
-        file(U.removedFromHidden, 'removed from hidden field'),
-        file(U.panel, 'panel attachment'),
+        file(U.removedFromHidden, 'removed from hidden field', { visibleToClients: true }),
+        file(U.panel, 'panel attachment', { visibleToClients: true }),
         file(U.visibleArticle, 'visible article', { attachedToType: 'article', attachedToId: ART_VISIBLE }),
         file(U.hiddenArticle, 'hidden article', { attachedToType: 'article', attachedToId: ART_HIDDEN }),
         file(U.embeddedUnlinkedArticle, 'embedded unlinked', { attachedToType: 'article', attachedToId: null }),
@@ -298,29 +297,29 @@ describeIfDb('search: client upload visibility (DB integration, M3)', () => {
         file(U.archivedPassword, 'archived password', { attachedToType: 'password', attachedToId: PW_ARCHIVED }),
         file(U.archivedAssetField, 'archived asset field parent', { attachedToType: 'asset_field', attachedToId: F_ARCHIVED }),
         file(U.visibleAssetField, 'visible asset field parent', { attachedToType: 'asset_field', attachedToId: F_VISIBLE }),
-        file(U.removedFromArchivedField, 'removed from archived field'),
+        file(U.removedFromArchivedField, 'removed from archived field', { visibleToClients: true }),
         // A company 1 file whose parent lives in company 2: not a valid parent.
         file(U.parentInOtherCompany, 'parent in other company', { attachedToType: 'password', attachedToId: PW_OTHER_CO }),
         // Embedded only by a company 2 article: does not count for company 1.
         file(U.embeddedOnlyByOtherCompany, 'embedded only by other company', { attachedToType: 'article', attachedToId: null }),
-        file(U.panelHeldHiddenOnlyInOtherCompany, 'panel, held only by other company value'),
+        file(U.panelHeldHiddenOnlyInOtherCompany, 'panel, held only by other company value', { visibleToClients: true }),
         file(U.embeddedInHtmlArticle, 'embedded in html article', { attachedToType: 'article', attachedToId: null }),
-        file(U.purgedAsset, 'purged asset', { attachedToId: PURGED_ASSET }),
+        file(U.purgedAsset, 'purged asset', { attachedToId: PURGED_ASSET, visibleToClients: true }),
         file(U.purgedAssetNamedElsewhere, 'purged asset, named by another', { attachedToId: PURGED_ASSET }),
-        file(U.assetInOtherCompany, 'asset in other company', { attachedToId: ASSET_OTHER_CO }),
+        file(U.assetInOtherCompany, 'asset in other company', { attachedToId: ASSET_OTHER_CO, visibleToClients: true }),
         file(U.inVisibleAndHidden, 'in visible and hidden field'),
         file(U.inVisibleTwice, 'in visible field twice'),
         file(U.inHiddenAndArchived, 'in hidden and archived field'),
         file(U.upperInHiddenField, 'upper case in hidden field'),
         file(U.upperInVisibleField, 'upper case in visible field'),
-        file(U.upperRemovedFromHidden, 'upper case removed from hidden field'),
+        file(U.upperRemovedFromHidden, 'upper case removed from hidden field', { visibleToClients: true }),
         { ...file(OTHER_CO_UPLOAD, 'other company file', { attachedToId: null }), companyId: CO2 },
       ],
     });
     const entry = (uploadId: string) => ({ uploadId, filename: 'f.txt' });
     await prisma.assetFieldValue.createMany({
       data: [
-        { companyId: CO, assetId: ASSET, assetFieldId: F_VISIBLE, value: [entry(U.inVisibleField), entry(U.purgedAssetNamedElsewhere), entry(U.upperInVisibleField.toUpperCase()), entry(U.inVisibleAndHidden), entry(U.inVisibleTwice), entry(U.inVisibleTwice), 7, null] },
+        { companyId: CO, assetId: ASSET, assetFieldId: F_VISIBLE, value: [entry(U.inVisibleField), entry(U.purgedAssetNamedElsewhere), entry(U.upperInVisibleField.toUpperCase()), entry(U.inVisibleAndHidden), entry(U.inVisibleTwice), entry(U.inVisibleTwice), entry(U.visibleAssetField), entry(U.archivedAssetField), 7, null] },
         { companyId: CO, assetId: ASSET, assetFieldId: F_HIDDEN, value: [entry(U.inHiddenField), entry(U.upperInHiddenField.toUpperCase()), entry(U.inVisibleAndHidden), entry(U.inHiddenAndArchived)] },
         { companyId: CO, assetId: ASSET, assetFieldId: F_ARCHIVED, value: [entry(U.inHiddenAndArchived)] },
         // Company 2 value naming a company 1 upload: must not count for it.
@@ -371,9 +370,9 @@ describeIfDb('search: client upload visibility (DB integration, M3)', () => {
     expect(got).toContain(U.visiblePassword);
   });
 
-  it('an unlinked upload is shown to its uploader only; no parent type is hidden', async () => {
+  it('an unlinked upload is shown to no client, its uploader included; no parent type is hidden', async () => {
     const got = await ids(CLIENT);
-    expect(got).toContain(U.ownUnlinked);
+    expect(got).not.toContain(U.ownUnlinked);
     expect(got).not.toContain(U.othersUnlinked);
     expect(got).not.toContain(U.noParentType);
   });
@@ -454,6 +453,75 @@ describeIfDb('search: client upload visibility (DB integration, M3)', () => {
       expect(await ids(CLIENT, { includeArchived: true })).not.toContain(U.panel);
     } finally {
       await prisma.upload.update({ where: { id: U.panel }, data: { deletedAt: null } });
+    }
+  });
+
+  /** Search and single reads must give the same answer for every file. */
+  async function expectAgreement(): Promise<Set<string>> {
+    const hits = new Set(await ids(CLIENT));
+    for (const uploadId of ALL) {
+      const readable = await uploads.get(CO, uploadId, CLIENT).then(
+        () => true,
+        (err: unknown) => {
+          if (!(err instanceof NotFoundException)) throw err;
+          return false;
+        },
+      );
+      expect({ uploadId, inSearch: hits.has(uploadId) }).toEqual({ uploadId, inSearch: readable });
+    }
+    return hits;
+  }
+
+  it('an asset that is not shown hides all its files, and the two rules agree', async () => {
+    await prisma.asset.update({ where: { id: ASSET }, data: { visibleToClients: false } });
+    try {
+      const hits = await expectAgreement();
+      for (const hidden of [U.inVisibleField, U.panel, U.visibleAssetField, U.inVisibleTwice]) {
+        expect(hits).not.toContain(hidden);
+      }
+      expect(hits).toContain(U.visibleArticle);
+    } finally {
+      await prisma.asset.update({ where: { id: ASSET }, data: { visibleToClients: true } });
+    }
+  });
+
+  it('a panel attachment without its own flag is hidden, and the two rules agree', async () => {
+    await prisma.upload.update({ where: { id: U.panel }, data: { visibleToClients: false } });
+    try {
+      expect(await expectAgreement()).not.toContain(U.panel);
+    } finally {
+      await prisma.upload.update({ where: { id: U.panel }, data: { visibleToClients: true } });
+    }
+  });
+
+  // Redaction, retention and the per-asset cap all remove history rows.
+  it('losing the version history makes no file readable that has no flag of its own', async () => {
+    await prisma.upload.updateMany({
+      where: { companyId: CO, id: { in: [U.removedFromHidden, U.removedFromArchivedField, U.upperRemovedFromHidden] } },
+      data: { visibleToClients: false },
+    });
+    await prisma.assetVersion.deleteMany({ where: { companyId: CO, assetId: ASSET } });
+    const hits = await expectAgreement();
+    for (const hidden of [U.removedFromHidden, U.removedFromArchivedField, U.upperRemovedFromHidden]) {
+      expect(hits).not.toContain(hidden);
+    }
+  });
+
+  it('with the portal off a client finds nothing, and the two rules agree', async () => {
+    await prisma.company.update({ where: { id: CO }, data: { portalEnabled: false } });
+    try {
+      expect((await expectAgreement()).size).toBe(0);
+    } finally {
+      await prisma.company.update({ where: { id: CO }, data: { portalEnabled: true } });
+    }
+  });
+
+  it('the company logo is readable whatever it is attached to', async () => {
+    await prisma.company.update({ where: { id: CO }, data: { logoUploadId: U.noParentType } });
+    try {
+      expect(await expectAgreement()).toContain(U.noParentType);
+    } finally {
+      await prisma.company.update({ where: { id: CO }, data: { logoUploadId: null } });
     }
   });
 

@@ -59,7 +59,7 @@ describeIfDb('IPAM occupants for client users (DB integration)', () => {
     await prisma.$connect();
     await cleanup();
     await prisma.company.create({
-      data: { id: COMPANY, name: 'IPAM Occupants Spec Co', slug: 'ipam-occupants-spec' },
+      data: { id: COMPANY, name: 'IPAM Occupants Spec Co', slug: 'ipam-occupants-spec', portalEnabled: true },
     });
     await prisma.assetLayout.create({
       data: {
@@ -70,7 +70,7 @@ describeIfDb('IPAM occupants for client users (DB integration)', () => {
         color: '#0d7d72',
         fields: {
           create: [
-            { id: F_VISIBLE, name: 'IP', slug: 'ip', fieldType: 'IP_ADDRESS', position: 0 },
+            { id: F_VISIBLE, name: 'IP', slug: 'ip', fieldType: 'IP_ADDRESS', position: 0, visibleToClients: true },
             {
               id: F_HIDDEN,
               name: 'Mgmt IP',
@@ -85,6 +85,7 @@ describeIfDb('IPAM occupants for client users (DB integration)', () => {
               slug: 'old_ip',
               fieldType: 'IP_ADDRESS',
               position: 2,
+              visibleToClients: true,
               archivedAt: new Date('2026-01-01T00:00:00Z'),
             },
           ],
@@ -93,10 +94,10 @@ describeIfDb('IPAM occupants for client users (DB integration)', () => {
     });
     await prisma.asset.createMany({
       data: [
-        { id: A.visible, companyId: COMPANY, assetLayoutId: LAYOUT, name: 'Visible host' },
-        { id: A.hidden, companyId: COMPANY, assetLayoutId: LAYOUT, name: 'Hidden host' },
-        { id: A.archived, companyId: COMPANY, assetLayoutId: LAYOUT, name: 'Archived-field host' },
-        { id: A.hiddenDuplicate, companyId: COMPANY, assetLayoutId: LAYOUT, name: 'Hidden duplicate' },
+        { id: A.visible, companyId: COMPANY, assetLayoutId: LAYOUT, visibleToClients: true, name: 'Visible host' },
+        { id: A.hidden, companyId: COMPANY, assetLayoutId: LAYOUT, visibleToClients: true, name: 'Hidden host' },
+        { id: A.archived, companyId: COMPANY, assetLayoutId: LAYOUT, visibleToClients: true, name: 'Archived-field host' },
+        { id: A.hiddenDuplicate, companyId: COMPANY, assetLayoutId: LAYOUT, visibleToClients: true, name: 'Hidden duplicate' },
       ],
     });
     await prisma.assetFieldValue.createMany({
@@ -139,6 +140,17 @@ describeIfDb('IPAM occupants for client users (DB integration)', () => {
     expect(detail.utilization.claimed).toBe(1);
     expect(detail.utilization.conflictCount).toBe(0);
     expect(detail.conflicts).toEqual([]);
+  });
+
+  it('a client does not see an occupant that is not shown', async () => {
+    await prisma.asset.update({ where: { id: A.visible }, data: { visibleToClients: false } });
+    try {
+      const detail = await ipam.getSubnetDetail(CLIENT, COMPANY, SUBNET);
+      expect(detail.occupants).toEqual([]);
+      expect(detail.utilization.claimed).toBe(0);
+    } finally {
+      await prisma.asset.update({ where: { id: A.visible }, data: { visibleToClients: true } });
+    }
   });
 
   it('the list view agrees: staff full, client filtered', async () => {
