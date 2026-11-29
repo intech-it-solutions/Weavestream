@@ -2623,12 +2623,15 @@ export class AssetsService {
 
     const archivedAt = new Date();
     await this.prisma.$transaction(async (tx) => {
-      await tx.asset.updateMany({
-        where: { id, companyId },
+      const { count } = await tx.asset.updateMany({
+        // Of two archives at once only one lands: its `archivedAt` is the one
+        // the passwords get, and the one a restore looks for.
+        where: { id, companyId, archivedAt: null },
         // Hidden from now on: a later sync may un-archive the asset, and a
         // sync never writes the flag.
         data: { archivedAt, visibleToClients: false, updatedBy: actor.id },
       });
+      if (count === 0) throw new BadRequestException('Already archived');
       // Phase 6: mirror `archived_at` into `search_index` so the default
       // query filter (`archived_at IS NULL`) hides the row immediately.
       await this.searchIndex.upsertAsset(tx, id, companyId);
@@ -2679,12 +2682,20 @@ export class AssetsService {
 
     // Phase 10: mirror the restore onto embedded credentials the asset
     // cascade previously archived. Any password that was archived on its
-    // own (another `archivedAt`) remains archived.
-    const cascade = await this.passwords.cascadeRestoreFromAsset(
-      companyId,
-      id,
-      existing.archivedAt,
-    );
+    // own (another `archivedAt`) remains archived. A sync that un-archives
+    // the asset leaves its passwords archived, so those of earlier archives
+    // by hand belong to it too; the audit trail holds their `archivedAt`.
+    const earlier = await this.prisma.auditLog.findMany({
+      where: { companyId, entityType: 'Asset', entityId: id, action: 'asset.archive' },
+      select: { after: true },
+    });
+    const archives = [existing.archivedAt];
+    for (const { after } of earlier) {
+      const stamp = (after as { archivedAt?: unknown } | null)?.archivedAt;
+      const at = typeof stamp === 'string' ? new Date(stamp) : null;
+      if (at && !Number.isNaN(at.getTime())) archives.push(at);
+    }
+    const cascade = await this.passwords.cascadeRestoreFromAsset(companyId, id, archives);
 
     await this.audit.log({
       actorId: actor.id,

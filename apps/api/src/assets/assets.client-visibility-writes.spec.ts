@@ -1,3 +1,4 @@
+import { BadRequestException } from '@nestjs/common';
 import { tenantGuarded } from '../prisma/tenant-scope.testing.js';
 import { AssetsService } from './assets.service.js';
 
@@ -33,6 +34,7 @@ function build(opts: { rule?: boolean; archivedShown?: boolean } = {}) {
         id: ASSET, companyId: CO, archivedAt: new Date(0), visibleToClients: opts.archivedShown ?? false,
       })),
     },
+    auditLog: { findMany: jest.fn(async (_: { where: object }) => [] as Array<{ after: unknown }>) },
     $transaction: async (fn: (t: unknown) => Promise<unknown>) => fn(tx),
   };
   const audit = { log: jest.fn(async (_: { before: unknown; after: unknown }) => undefined) };
@@ -101,11 +103,44 @@ describe('archive', () => {
   });
 });
 
+describe('two archives at the same time', () => {
+  it('the second changes nothing and takes no passwords', async () => {
+    const { service, tx, audit, prisma, upsertAsset, passwords } = build();
+    prisma.asset.findFirst.mockResolvedValue({
+      id: ASSET, companyId: CO, archivedAt: null as never, visibleToClients: true,
+    });
+    // Archived between the read and the write.
+    tx.asset.updateMany.mockResolvedValue({ count: 0 });
+    await expect(service.archive(actor, CO, ASSET, META)).rejects.toBeInstanceOf(BadRequestException);
+    expect(tx.asset.updateMany.mock.calls[0]![0]).toMatchObject({ where: { id: ASSET, companyId: CO, archivedAt: null } });
+    expect(upsertAsset).not.toHaveBeenCalled();
+    expect(passwords.cascadeArchiveFromAsset).not.toHaveBeenCalled();
+    expect(audit.log).not.toHaveBeenCalled();
+  });
+});
+
 describe('restore', () => {
   it('asks for only the passwords this archive took', async () => {
     const { service, passwords } = build();
     await service.restore(actor, CO, ASSET, META);
-    expect(passwords.cascadeRestoreFromAsset).toHaveBeenCalledWith(CO, ASSET, new Date(0));
+    expect(passwords.cascadeRestoreFromAsset).toHaveBeenCalledWith(CO, ASSET, [new Date(0)]);
+  });
+
+  it('also asks for those an earlier archive by hand took, which a sync un-archived without them', async () => {
+    const { service, passwords, prisma } = build();
+    prisma.auditLog.findMany.mockResolvedValue([
+      { after: { archivedAt: '2026-11-01T10:00:00.123Z', cascadedPasswords: 2 } },
+      { after: null },
+      { after: { archivedAt: 'not a date' } },
+      { after: { archivedAt: null } },
+    ]);
+    await service.restore(actor, CO, ASSET, META);
+    expect(prisma.auditLog.findMany.mock.calls[0]![0].where).toEqual({
+      companyId: CO, entityType: 'Asset', entityId: ASSET, action: 'asset.archive',
+    });
+    expect(passwords.cascadeRestoreFromAsset).toHaveBeenCalledWith(CO, ASSET, [
+      new Date(0), new Date('2026-11-01T10:00:00.123Z'),
+    ]);
   });
 
   it('brings an asset back hidden, whatever the type rule says, and audits the change', async () => {

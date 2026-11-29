@@ -1369,17 +1369,17 @@ export class PasswordsService {
   }
 
   /**
-   * Bring back the passwords the asset's own archive took, and only those:
+   * Bring back the passwords the asset's own archives took, and only those:
    * the cascade stamps them with the asset's `archivedAt`. They come back
    * hidden from clients, like the asset.
    */
   async cascadeRestoreFromAsset(
     companyId: string,
     assetId: string,
-    assetArchivedAt: Date,
+    assetArchives: Date[],
   ): Promise<{ restored: number }> {
     const { count } = await this.prisma.password.updateMany({
-      where: { companyId, assetId, archivedAt: assetArchivedAt },
+      where: { companyId, assetId, archivedAt: { in: assetArchives } },
       data: { archivedAt: null, visibleToClients: false },
     });
     return { restored: count };

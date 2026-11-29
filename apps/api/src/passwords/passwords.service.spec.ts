@@ -123,6 +123,8 @@ function matchPassword(
   ) {
     return false;
   }
+  const stamps = (where.archivedAt as { in?: Date[] } | null | undefined)?.in;
+  if (stamps && !stamps.some((d) => d.getTime() === row.archivedAt?.getTime())) return false;
   if (
     where.archivedAt instanceof Date &&
     where.archivedAt.getTime() !== row.archivedAt?.getTime()
@@ -866,18 +868,24 @@ describe('PasswordsService — coming back from the archive', () => {
     });
   });
 
-  it('an asset restore brings back, hidden, only the passwords its own archive took', async () => {
+  it('an asset restore brings back, hidden, only the passwords its own archives took', async () => {
     const assetArchive = now(-1000);
+    const earlierArchive = now(-5000);
     const { svc, passwords } = makeStubs({
       passwords: [
         passwordRow({ id: 'with', assetId: 'asset-1', archivedAt: assetArchive, visibleToClients: true }),
-        passwordRow({ id: 'before', assetId: 'asset-1', archivedAt: now(-9000), visibleToClients: true }),
+        passwordRow({ id: 'earlier', assetId: 'asset-1', archivedAt: earlierArchive, visibleToClients: true }),
+        // Archived on its own, between the two.
+        passwordRow({ id: 'before', assetId: 'asset-1', archivedAt: now(-3000), visibleToClients: true }),
         passwordRow({ id: 'live', assetId: 'asset-1', visibleToClients: true }),
         passwordRow({ id: 'other', assetId: 'asset-2', archivedAt: assetArchive }),
+        passwordRow({ id: 'foreign', companyId: 'co-2', assetId: 'asset-1', archivedAt: assetArchive }),
       ],
     });
-    expect(await svc.cascadeRestoreFromAsset('co-1', 'asset-1', assetArchive)).toEqual({ restored: 1 });
+    expect(await svc.cascadeRestoreFromAsset('co-1', 'asset-1', [assetArchive, earlierArchive])).toEqual({ restored: 2 });
     const byId = (id: string) => passwords.find((p) => p.id === id)!;
+    expect(byId('foreign').archivedAt).not.toBeNull();
+    expect(byId('earlier')).toMatchObject({ archivedAt: null, visibleToClients: false });
     expect(byId('with')).toMatchObject({ archivedAt: null, visibleToClients: false });
     expect(byId('before').archivedAt).not.toBeNull();
     expect(byId('live').visibleToClients).toBe(true);
