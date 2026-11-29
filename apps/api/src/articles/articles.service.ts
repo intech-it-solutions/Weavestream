@@ -1619,10 +1619,22 @@ export class ArticlesService {
     if (!existing.archivedAt) throw new BadRequestException('Not archived');
 
     await this.assertSlugFree(companyId, existing.slug, id);
-    await this.prisma.article.updateMany({
-      where: { id, companyId },
-      // Comes back hidden: showing it again is a new decision.
-      data: { archivedAt: null, visibleToClients: false, updatedBy: actor.id },
+    await this.prisma.$transaction(async (tx) => {
+      // Comes back hidden: showing it again is a new decision. The archive
+      // keeps the draft of a never-published article, and its tick goes too.
+      await tx.article.updateMany({
+        where: { id, companyId },
+        data: {
+          archivedAt: null,
+          visibleToClients: false,
+          revision: { increment: 1 },
+          updatedBy: actor.id,
+        },
+      });
+      await tx.articleVersion.updateMany({
+        where: { articleId: id, companyId, isDraft: true, visibleToClients: true },
+        data: { visibleToClients: false },
+      });
     });
     const updated = await this.prisma.article.findFirstOrThrow({
       where: { id, companyId },
