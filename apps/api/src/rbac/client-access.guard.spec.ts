@@ -16,10 +16,7 @@ import { AuthedOnly } from './require-permission.decorator.js';
  * handler must read through the client visibility rules first.
  */
 const CLIENT_ALLOWED_ROUTES = [
-  'DELETE auth/sso/link',
   'GET auth/me',
-  'GET auth/sso/link',
-  'GET auth/sso/link/status',
   'GET auth/sso/step-up',
   'GET auth/step-up',
   'GET companies',
@@ -233,6 +230,33 @@ describe('client route allow list', () => {
       }
     }
     expect(open).toEqual([]);
+  });
+
+  // Named, so a rename cannot drop one of these out of the enumeration unseen.
+  it.each([
+    'GET settings/sso',
+    'PATCH settings/sso',
+    'POST settings/sso/test',
+    'GET auth/sso/link',
+    'DELETE auth/sso/link',
+    'GET auth/sso/link/status',
+    'GET companies/:companyId/assets/:id/versions',
+    'GET companies/:companyId/assets/:id/versions/:version',
+    'POST companies/:companyId/assets/:id/versions/:version/restore',
+    'POST companies/:companyId/assets/:id/versions/redact',
+    'GET companies/:companyId/assets/export',
+    'POST export/company/:companyId',
+    'GET export/job/:jobId',
+    'GET export/job/:jobId/download',
+    'GET alerts',
+    'GET alerts/:id',
+    'POST alerts/:id/test',
+  ])('%s exists and is closed to a client user', (name) => {
+    const found = routes.filter((r) => r.name === name);
+    expect(found).toHaveLength(1);
+    const { controller, handler, isPublic } = found[0]!;
+    expect(isPublic).toBe(false);
+    expect(() => guard.canActivate(ctx(controller, handler, client))).toThrow(ForbiddenException);
   });
 
   it('refuses an API key or AI connection of a client user on every non-public route', () => {

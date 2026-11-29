@@ -203,7 +203,7 @@ Auto-linking by email is off by default and never applies to `SUPER_ADMIN` accou
 
 Rules the API enforces:
 
-- Interactive sessions only (no API keys or AI connections), MFA complete, rate-limited, and a recent step-up. Requests the browser marks as cross-site (`Sec-Fetch-Site: cross-site`) are refused.
+- Staff only: closed to `CLIENT_USER`, as are unlinking and the status route. Interactive sessions only (no API keys or AI connections), MFA complete, rate-limited, and a recent step-up. Requests the browser marks as cross-site (`Sec-Fetch-Site: cross-site`) are refused.
 - The flow is bound to your user and your session in a signed cookie with its own purpose string (`weavestream.sso.link.v1`). When the provider returns, the session must still be live, unrevoked and yours, you must still be active, and the step-up window must still be open.
 - The link uses only the verified `(issuer, subject)`. The email claim is not read, so it works for any role and for providers that do not send a verified email. It creates no session and does not change your current one.
 - It is refused (shown as "could not be linked") when that provider account is already linked to any user, including you, or when you already have a linked account at this provider. Unlink first to switch.

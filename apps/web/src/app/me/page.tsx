@@ -37,8 +37,8 @@ export default async function MePage({
   const connections = connectionsRes?.ok ? (connectionsRes.data ?? []) : [];
   // Single sign-on: shown only when the instance has it on. A failed lookup
   // hides the section rather than blocking the page.
-  const ssoRes = await serverApiFetch<SsoLinkStatus>('/auth/sso/link/status');
-  const sso = ssoRes.ok && ssoRes.data?.enabled === true ? ssoRes.data : null;
+  const ssoRes = client ? null : await serverApiFetch<SsoLinkStatus>('/auth/sso/link/status');
+  const sso = ssoRes?.ok && ssoRes.data?.enabled === true ? ssoRes.data : null;
   const ssoResult = typeof sp.sso === 'string' && sp.sso !== '' ? sp.sso : null;
   // Request-scoped cache: the root layout already loaded settings.
   const { apiKeysEnabled, mcpRemoteEnabled, mcpClientPolicy } = await getSettings();

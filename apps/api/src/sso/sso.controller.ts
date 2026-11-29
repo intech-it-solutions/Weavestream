@@ -136,7 +136,6 @@ export class SsoController {
   @RequireStepUp()
   @Throttle({ global: { limit: 10, ttl: 60_000 } })
   @Get('link')
-  @ClientAllowed()
   @Header('Cache-Control', 'no-store')
   async link(
     @CurrentUser() user: AuthedUser,
@@ -167,7 +166,6 @@ export class SsoController {
   @RequireStepUp()
   @Throttle({ global: { limit: 10, ttl: 60_000 } })
   @Delete('link')
-  @ClientAllowed()
   @Header('Cache-Control', 'no-store')
   async unlink(@CurrentUser() user: AuthedUser, @Req() req: Request): Promise<{ ok: true }> {
     if (!(await this.sso.isEnabled())) throw new NotFoundException();
@@ -177,7 +175,6 @@ export class SsoController {
   @AuthedOnly()
   @InteractiveOnly()
   @Get('link/status')
-  @ClientAllowed()
   @Header('Cache-Control', 'no-store')
   async linkStatus(
     @CurrentUser() user: AuthedUser,
