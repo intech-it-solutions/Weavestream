@@ -65,6 +65,7 @@ describe('ArticleImportButton', () => {
       title: 'Alpha',
       folderId: 'folder-1',
       visibleToClients: true,
+      loadedRevision: 0,
       editorMode: 'markdown',
       markdownSource: 'Body A',
     });

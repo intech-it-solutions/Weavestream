@@ -846,3 +846,78 @@ describe('ArticleForm html mode', () => {
     expect(mockToastPush.mock.calls.some((c) => c[1] === 'warn')).toBe(false);
   });
 });
+
+describe('ArticleForm client visibility', () => {
+  const ok = { ok: true, status: 200, data: { revision: 4, hasDraft: true } } as never;
+  const bodyOf = (n: number) => JSON.parse(String(mockApiFetch.mock.calls[n]![1]?.body));
+  const open = (over: Partial<ArticleDetail> = {}, mode: 'edit' | 'create' = 'edit') =>
+    render(
+      <ArticleForm
+        companyId="company-1"
+        companyLabel="Acme"
+        mode={mode}
+        folders={folders}
+        article={mode === 'edit' ? ({ ...article, ...over } as ArticleDetail) : undefined}
+        autosaveEnabled={false}
+        defaultEditorMode="tiptap"
+      />,
+    );
+  const typeTitle = (value: string) =>
+    fireEvent.change(screen.getByPlaceholderText('Article title…'), { target: { value } });
+  const saveDraft = () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Draft options' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Save draft' }));
+  };
+
+  it('does not send a flag nobody changed, and always sends the loaded revision', async () => {
+    mockApiFetch.mockResolvedValue(ok);
+    open();
+    typeTitle('Text only');
+    saveDraft();
+    await waitFor(() => expect(mockApiFetch).toHaveBeenCalledTimes(1));
+    expect(bodyOf(0)).not.toHaveProperty('visibleToClients');
+    expect(bodyOf(0).loadedRevision).toBe(3);
+    // The next save is based on the revision the first one returned.
+    typeTitle('Again');
+    saveDraft();
+    await waitFor(() => expect(mockApiFetch).toHaveBeenCalledTimes(2));
+    expect(bodyOf(1).loadedRevision).toBe(4);
+  });
+
+  it('sends a changed flag until it is saved, then no more', async () => {
+    mockApiFetch.mockResolvedValueOnce({ ok: false, status: 409, problem: undefined } as never).mockResolvedValue(ok);
+    open({ visibleToClients: false });
+    fireEvent.click(screen.getByLabelText('Visible to clients'));
+    saveDraft();
+    await waitFor(() => expect(mockApiFetch).toHaveBeenCalledTimes(1));
+    expect(bodyOf(0).visibleToClients).toBe(true);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Draft options' })).toBeEnabled());
+    saveDraft();
+    await waitFor(() => expect(mockApiFetch).toHaveBeenCalledTimes(2));
+    expect(bodyOf(1).visibleToClients).toBe(true);
+    await waitFor(() => expect(screen.getByText('draft')).toBeInTheDocument());
+    typeTitle('More text');
+    saveDraft();
+    await waitFor(() => expect(mockApiFetch).toHaveBeenCalledTimes(3));
+    expect(bodyOf(2)).not.toHaveProperty('visibleToClients');
+  });
+
+  it('shows what Publish would do when a draft holds a tick', () => {
+    open({ visibleToClients: false, draftVisibleToClients: true, hasDraft: true });
+    expect(screen.getByLabelText('Visible to clients')).toBeChecked();
+  });
+
+  it('a new article sends the flag only when ticked, marked as coming from a current form', async () => {
+    mockApiFetch.mockResolvedValue({ ok: false, status: 500, problem: undefined } as never);
+    open({}, 'create');
+    typeTitle('New');
+    saveDraft();
+    await waitFor(() => expect(mockApiFetch).toHaveBeenCalledTimes(1));
+    expect(bodyOf(0)).not.toHaveProperty('visibleToClients');
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Draft options' })).toBeEnabled());
+    fireEvent.click(screen.getByLabelText('Visible to clients'));
+    saveDraft();
+    await waitFor(() => expect(mockApiFetch).toHaveBeenCalledTimes(2));
+    expect(bodyOf(1)).toMatchObject({ visibleToClients: true, loadedRevision: 0 });
+  });
+});

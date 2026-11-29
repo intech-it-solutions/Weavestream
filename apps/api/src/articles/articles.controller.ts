@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   Body,
+  ConflictException,
   Controller,
   Delete,
   Get,
@@ -25,8 +26,8 @@ import {
   type MoveArticleInput,
   type UpdateArticleInput,
 } from '@weavestream/shared';
-import { ArticlesService } from './articles.service.js';
-import { CurrentUser, type AuthedUser } from '../common/current-user.decorator.js';
+import { ArticlesService, STALE_VISIBILITY } from './articles.service.js';
+import { CurrentUser, isProgrammatic, type AuthedUser } from '../common/current-user.decorator.js';
 import { RequirePermission } from '../rbac/require-permission.decorator.js';
 import { ZodBody, ZodParam } from '../common/zod-validation.pipe.js';
 import { requestMetaOf as meta } from '../common/request-meta.js';
@@ -113,6 +114,11 @@ export class ArticlesController {
     @Body(new ZodBody(createArticleFlagsSchema)) flags: z.infer<typeof createArticleFlagsSchema>,
     @Req() req: Request,
   ) {
+    // A form loaded before client visibility started off ticks the box by
+    // itself. It does not send `loadedRevision`; a current form does.
+    if (dto.visibleToClients === true && dto.loadedRevision !== 0 && !isProgrammatic(actor)) {
+      throw new ConflictException(STALE_VISIBILITY);
+    }
     return this.articles.create(actor, companyId, dto, meta(req), {
       draft: flags.draft === true,
     });

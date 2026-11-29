@@ -65,6 +65,8 @@ const articleMetadataShape = {
   folderId: z.guid().nullable().optional(),
   excerpt: z.string().max(1000).optional(),
   visibleToClients: z.boolean().optional(),
+  /** `0` from a form that opened a new article itself; see the update schema. */
+  loadedRevision: z.literal(0).optional(),
 } as const;
 
 const markdownSourceSchema = z.string().min(1).max(MAX_MARKDOWN_SOURCE);
@@ -122,6 +124,10 @@ export const updateArticleSchema = z
     htmlSource: htmlSourceSchema.optional(),
     excerpt: z.string().max(1000).nullable().optional(),
     visibleToClients: z.boolean().optional(),
+    // The `revision` the editor loaded. Needed to turn `visibleToClients`
+    // on: without it, or with another, the write is refused (409). Nothing
+    // else in the write is checked against it.
+    loadedRevision: z.number().int().min(0).optional(),
     // When `true`, the API coalesces this write into the article's
     // single rolling draft `ArticleVersion` row instead of producing
     // a new published version. Sent by the web editor's autosave
@@ -136,7 +142,9 @@ export const updateArticleSchema = z
     rejectIfHtml: z.literal(true).optional(),
   })
   .refine(
-    (v) => Object.keys(v).filter((k) => k !== 'draft' && k !== 'rejectIfHtml').length > 0,
+    (v) =>
+      Object.keys(v).filter((k) => k !== 'draft' && k !== 'rejectIfHtml' && k !== 'loadedRevision')
+        .length > 0,
     'At least one field must be provided',
   )
   .refine(
@@ -283,6 +291,8 @@ export const articleDetailSchema = articleSummarySchema.extend({
    * Readers must still render it through the shared DOMPurify layer.
    */
   htmlSource: z.string().nullable(),
+  /** Staff, on a published article with a draft: what Publish would make it. */
+  draftVisibleToClients: z.boolean().optional(),
   contentPlaintext: z.string(),
 });
 

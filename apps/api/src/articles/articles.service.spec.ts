@@ -509,11 +509,11 @@ function makeStubs(initial: {
     // reads the publish state. Match on the two bound values (id,
     // company_id) like the real query; no lock semantics are needed in
     // this single-threaded fake.
-    async $queryRaw(query: Prisma.Sql): Promise<Array<{ id: string; visibleToClients: boolean }>> {
+    async $queryRaw(query: Prisma.Sql): Promise<Array<{ id: string; visibleToClients: boolean; revision: number }>> {
       const [id, companyId] = query.values as string[];
       return articles
         .filter((a) => a.id === id && a.companyId === companyId)
-        .map((a) => ({ id: a.id, visibleToClients: a.visibleToClients }));
+        .map((a) => ({ id: a.id, visibleToClients: a.visibleToClients, revision: a.revision }));
     },
     async $transaction<T>(fn: (tx: any) => Promise<T>): Promise<T> {
       return fn(prisma);
@@ -1824,7 +1824,7 @@ describe('ArticlesService', () => {
           articles: [publishedRow({ visibleToClients: false })],
           versions: [v1Row({ visibleToClients: true })],
         });
-        await svc.update(actor(), 'c-1', 'art-1', { visibleToClients: true, draft: true } as never, meta());
+        await svc.update(actor(), 'c-1', 'art-1', { visibleToClients: true, draft: true, loadedRevision: articles[0]!.revision } as never, meta());
         expect(versions.find((v) => v.isDraft)!.changedFields).toContain('visibleToClients');
         // A later autosave that only changes text keeps the mark.
         await svc.update(actor(), 'c-1', 'art-1', { title: 'More', draft: true } as never, meta());
@@ -1842,7 +1842,7 @@ describe('ArticlesService', () => {
           versions: [v1Row({ visibleToClients: true })],
         });
         await svc.update(actor(), 'c-1', 'art-1', { visibleToClients: false, draft: true } as never, meta());
-        await svc.update(actor(), 'c-1', 'art-1', { visibleToClients: true, draft: true } as never, meta());
+        await svc.update(actor(), 'c-1', 'art-1', { visibleToClients: true, draft: true, loadedRevision: articles[0]!.revision } as never, meta());
         await svc.discardDraft(actor(), 'c-1', 'art-1', meta());
         expect(articles[0]!.visibleToClients).toBe(false);
       });
@@ -1852,7 +1852,7 @@ describe('ArticlesService', () => {
           articles: [publishedRow({ visibleToClients: false })],
           versions: [v1Row({ visibleToClients: false })],
         });
-        await svc.update(actor(), 'c-1', 'art-1', { visibleToClients: true } as never, meta());
+        await svc.update(actor(), 'c-1', 'art-1', { visibleToClients: true, loadedRevision: articles[0]!.revision } as never, meta());
         await svc.update(actor(), 'c-1', 'art-1', { title: 'Draft', draft: true } as never, meta());
         await svc.discardDraft(actor(), 'c-1', 'art-1', meta());
         expect(articles[0]).toMatchObject({ title: 'Original', visibleToClients: true });
@@ -1863,7 +1863,7 @@ describe('ArticlesService', () => {
           articles: [publishedRow({ visibleToClients: false })],
           versions: [v1Row({ visibleToClients: true })],
         });
-        await svc.update(actor(), 'c-1', 'art-1', { visibleToClients: true, draft: true } as never, meta());
+        await svc.update(actor(), 'c-1', 'art-1', { visibleToClients: true, draft: true, loadedRevision: articles[0]!.revision } as never, meta());
         await svc.archive(actor(), 'c-1', 'art-1', meta());
         expect(articles[0]!.visibleToClients).toBe(false);
       });
@@ -1879,7 +1879,7 @@ describe('ArticlesService', () => {
           articles[0] = { ...articles[0]!, visibleToClients: false };
           return realTx(fn);
         };
-        await svc.update(actor(), 'c-1', 'art-1', { visibleToClients: true, draft: true } as never, meta());
+        await svc.update(actor(), 'c-1', 'art-1', { visibleToClients: true, draft: true, loadedRevision: articles[0]!.revision } as never, meta());
         expect(versions.find((v) => v.isDraft)?.changedFields).toContain('visibleToClients');
       });
 
@@ -1895,6 +1895,121 @@ describe('ArticlesService', () => {
         expect(sql.sql).toMatch(/FOR UPDATE/);
         expect(sql.values).toEqual(['art-1', 'c-1']);
         expect(lock.mock.invocationCallOrder[0]!).toBeLessThan(read.mock.invocationCallOrder[0]!);
+      });
+
+      describe('draft writes on a published article', () => {
+        const shown = (live: boolean) =>
+          mkSvc({
+            articles: [publishedRow({ visibleToClients: live })],
+            versions: [v1Row({ visibleToClients: live })],
+          });
+        const tick = (w: ReturnType<typeof shown>, over: object = {}) =>
+          w.svc.update(
+            actor(),
+            'c-1',
+            'art-1',
+            { visibleToClients: true, draft: true, loadedRevision: w.articles[0]!.revision, ...over } as never,
+            meta(),
+          );
+        const client = actor({ role: 'CLIENT_USER' });
+
+        it('holds a tick on the draft until Publish', async () => {
+          const w = shown(false);
+          await tick(w);
+          expect(w.articles[0]!.visibleToClients).toBe(false);
+          expect(w.versions.find((v) => v.isDraft)).toMatchObject({ visibleToClients: true });
+          expect((await w.svc.list(client, 'c-1')).items).toEqual([]);
+          // A text autosave that says nothing about the flag keeps the tick held.
+          await w.svc.update(actor(), 'c-1', 'art-1', { title: 'Text', draft: true } as never, meta());
+          expect(w.articles[0]!.visibleToClients).toBe(false);
+          expect(w.versions.find((v) => v.isDraft)).toMatchObject({ visibleToClients: true });
+          await w.svc.update(actor(), 'c-1', 'art-1', { title: 'Text', loadedRevision: w.articles[0]!.revision } as never, meta());
+          expect(w.articles[0]!.visibleToClients).toBe(true);
+          expect(w.versions.filter((v) => !v.isDraft).at(-1)).toMatchObject({ visibleToClients: true });
+        });
+
+        it('tells staff what Publish would do, apart from what clients see now', async () => {
+          const w = shown(false);
+          await tick(w);
+          expect(await w.svc.getById(actor(), 'c-1', 'art-1')).toMatchObject({
+            visibleToClients: false,
+            draftVisibleToClients: true,
+          });
+        });
+
+        it('applies an untick at once', async () => {
+          const w = shown(true);
+          await w.svc.update(actor(), 'c-1', 'art-1', { visibleToClients: false, draft: true } as never, meta());
+          expect(w.articles[0]!.visibleToClients).toBe(false);
+        });
+
+        it('discarding a held tick leaves it hidden', async () => {
+          const w = shown(false);
+          await tick(w);
+          await w.svc.discardDraft(actor(), 'c-1', 'art-1', meta());
+          expect(w.articles[0]!.visibleToClients).toBe(false);
+        });
+
+        it.each([
+          ['no revision (a tab from before the deploy)', undefined],
+          ['an older revision', 0],
+        ])('refuses a tick from %s, as a draft or as Publish, and writes nothing', async (_n, loadedRevision) => {
+          for (const draft of [true, undefined]) {
+            const w = shown(false);
+            await expect(tick(w, { title: 'Typed', draft, loadedRevision })).rejects.toBeInstanceOf(ConflictException);
+            expect(w.articles[0]).toMatchObject({ title: 'Original', visibleToClients: false });
+            expect(w.versions).toHaveLength(1);
+          }
+        });
+
+        it('refuses to publish a held tick from a stale tab', async () => {
+          const w = shown(false);
+          const stale = w.articles[0]!.revision;
+          await tick(w);
+          await expect(
+            w.svc.update(actor(), 'c-1', 'art-1', { title: 'Old tab', loadedRevision: stale } as never, meta()),
+          ).rejects.toBeInstanceOf(ConflictException);
+          expect(w.articles[0]!.visibleToClients).toBe(false);
+        });
+
+        it('an untick needs no revision', async () => {
+          const w = shown(true);
+          await w.svc.update(actor(), 'c-1', 'art-1', { visibleToClients: false, loadedRevision: 0 } as never, meta());
+          expect(w.articles[0]!.visibleToClients).toBe(false);
+        });
+
+        it('an old tab saving an article that is already shown is not refused', async () => {
+          const w = shown(true);
+          await tick(w, { title: 'Typed', loadedRevision: undefined });
+          expect(w.articles[0]).toMatchObject({ title: 'Typed', visibleToClients: true });
+        });
+
+        it('a change of the flag alone bumps the revision, also when a discard hides', async () => {
+          const w = shown(true);
+          const start = w.articles[0]!.revision;
+          await w.svc.update(actor(), 'c-1', 'art-1', { visibleToClients: false, draft: true } as never, meta());
+          const unticked = w.articles[0]!.revision;
+          expect(unticked).toBeGreaterThan(start);
+          await w.svc.discardDraft(actor(), 'c-1', 'art-1', meta());
+          expect(w.articles[0]!.revision).toBeGreaterThan(unticked);
+        });
+
+        it('an applied chat proposal publishes the text, never a held tick', async () => {
+          const w = shown(false);
+          await tick(w);
+          await w.svc.update(actor(), 'c-1', 'art-1', { title: 'From chat' } as never, meta(), {
+            expectedRevision: w.articles[0]!.revision,
+          });
+          expect(w.articles[0]).toMatchObject({ title: 'From chat', visibleToClients: false });
+          expect(w.versions.some((v) => v.isDraft)).toBe(false);
+        });
+
+        it.each([{ apiKeyId: 'k-1' }, { mcpConnectionId: 'm-1' }])('nor does a programmatic write (%p)', async (who) => {
+          const w = shown(false);
+          await tick(w);
+          await w.svc.update(actor(who), 'c-1', 'art-1', { title: 'By key' } as never, meta());
+          expect(w.articles[0]!.visibleToClients).toBe(false);
+        });
       });
 
       it('un-archiving brings an article back hidden and audits it', async () => {
@@ -2542,6 +2657,39 @@ describe('never-published drafts — "Save draft" on a new article (#117)', () =
     await svc.update(actor(), 'c-1', created.id, { title: 'Internal only' }, meta());
     expect(articles.find((a) => a.id === created.id)!.visibleToClients).toBe(false);
     expect(versions[0]).toMatchObject({ isDraft: false, visibleToClients: false });
+  });
+
+  it.each([{ apiKeyId: 'k-1' }, { mcpConnectionId: 'm-1' }])(
+    'a programmatic write (%p) saves the draft and never publishes it',
+    async (who) => {
+      const { svc, articles, versions, enqueue } = setup();
+      const created = await createDraft(svc, { visibleToClients: true });
+      const out = await svc.update(actor(who), 'c-1', created.id, { title: 'By an agent' }, meta());
+      expect(out).toMatchObject({ hasDraft: true, isPublished: false });
+      expect(versions).toHaveLength(1);
+      expect(versions[0]).toMatchObject({ isDraft: true, title: 'By an agent' });
+      expect(articles.find((a) => a.id === created.id)!.visibleToClients).toBe(false);
+      expect(enqueue).not.toHaveBeenCalled();
+    },
+  );
+
+  it('an applied chat proposal leaves a never-published article hidden', async () => {
+    const { svc, articles } = setup();
+    const created = await createDraft(svc, { visibleToClients: true });
+    const row = () => articles.find((a) => a.id === created.id)!;
+    await svc.update(actor(), 'c-1', created.id, { title: 'Chat' }, meta(), { expectedRevision: row().revision });
+    expect(row().visibleToClients).toBe(false);
+  });
+
+  it('un-archiving clears the tick held on the draft, so the next Publish stays hidden', async () => {
+    const { svc, articles, versions } = setup();
+    const created = await createDraft(svc, { visibleToClients: true });
+    await svc.archive(actor(), 'c-1', created.id, meta());
+    const restored = await svc.restore(actor(), 'c-1', created.id, meta());
+    expect(restored.visibleToClients).toBe(false);
+    expect(versions[0]).toMatchObject({ isDraft: true, visibleToClients: false });
+    await svc.update(actor(), 'c-1', created.id, { title: 'Ready' }, meta());
+    expect(articles.find((a) => a.id === created.id)!.visibleToClients).toBe(false);
   });
 
   it('a draft write queued behind a Publish does not re-hide the article', async () => {

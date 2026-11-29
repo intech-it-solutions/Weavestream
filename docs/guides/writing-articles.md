@@ -114,8 +114,8 @@ Articles can be organised into a folder hierarchy:
 To expose an article in the [client portal](/features/client-portal/):
 
 1. Open the article
-2. Toggle **Visible to clients** in the metadata panel
-3. Save
+2. Toggle **Visible to clients** in the metadata panel. Turning it off works as soon as the draft is saved or autosaved; turning it on waits for **Publish**. If the article changed since you opened it, turning it on is refused and you are asked to reload
+3. Choose **Publish**
 
 New articles start with it off. The article then appears for that tenant's client users while the [portal](/features/client-portal/) is switched on for the tenant.
 

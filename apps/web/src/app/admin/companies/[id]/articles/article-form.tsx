@@ -115,7 +115,16 @@ export function ArticleForm({
   const [folderId, setFolderId] = useState<string | null>(
     article?.folderId ?? initialFolderId ?? null,
   );
-  const [visibleToClients, setVisibleToClients] = useState(article?.visibleToClients ?? false);
+  // What Publish would make it: a tick saved in a draft is held there, so
+  // the article itself still says hidden.
+  const [visibleToClients, setVisibleToClients] = useState(
+    article?.draftVisibleToClients ?? article?.visibleToClients ?? false,
+  );
+  // The flag is sent only while a change made in this form is unsaved, so a
+  // save of text can never carry a value nobody chose. Counters, like
+  // `editSeq`: a save records the edit it sent.
+  const visibilityEdit = useRef(0);
+  const visibilitySaved = useRef(0);
   const [editorMode, setEditorMode] = useState<ArticleEditorMode>(
     article?.editorMode ?? defaultEditorMode,
   );
@@ -373,11 +382,18 @@ export function ArticleForm({
    * Save-draft PATCHes (omitted otherwise so the server treats it as
    * an explicit Save).
    */
-  function buildBody(forMode: Mode) {
+  function buildBody(forMode: Mode, sentVisibility: number) {
     const base = {
       title: title.trim(),
       folderId: forMode === 'create' ? (folderId ?? undefined) : folderId,
-      visibleToClients,
+      ...(sentVisibility > visibilitySaved.current ? { visibleToClients } : {}),
+      // The server shows an article only to a form that has seen its
+      // current state.
+      ...(forMode === 'create'
+        ? { loadedRevision: 0 }
+        : revisionRef.current !== null
+          ? { loadedRevision: revisionRef.current }
+          : {}),
     };
     if (editorMode === 'tiptap') {
       return { ...base, editorMode: 'tiptap' as const, content: doc };
@@ -403,9 +419,10 @@ export function ArticleForm({
     // The body is this render's state, so the edit count is taken now
     // too — not when the queued request finally runs.
     const sentSeq = editSeq.current;
+    const sentVisibility = visibilityEdit.current;
     const leavesPage = mode === 'create' || kind === 'publish';
     if (leavesPage) setFormLocked(true);
-    const run = saveQueue.current.then(() => runSubmit(kind, sentSeq));
+    const run = saveQueue.current.then(() => runSubmit(kind, sentSeq, sentVisibility));
     saveQueue.current = run.then(
       () => undefined,
       // A failed save already reported itself; the queue only orders
@@ -437,6 +454,7 @@ export function ArticleForm({
   async function runSubmit(
     kind: 'publish' | 'draft' | 'autosave',
     sentSeq: number,
+    sentVisibility: number,
   ): Promise<boolean> {
     const manual = kind !== 'autosave';
     setError(null);
@@ -458,7 +476,7 @@ export function ArticleForm({
       return false;
     }
     if (mode === 'create') {
-      const body = buildBody('create');
+      const body = buildBody('create', sentVisibility);
       if (!body) {
         if (manual) {
           setError('Add some content before publishing.');
@@ -507,7 +525,7 @@ export function ArticleForm({
     if (kind === 'autosave' && !canAutosaveBody()) {
       return false;
     }
-    const payload = buildBody('edit');
+    const payload = buildBody('edit', sentVisibility);
     if (!payload) {
       return false;
     }
@@ -532,6 +550,7 @@ export function ArticleForm({
       setError(problemMessage(res.problem) ?? 'Save failed');
       return false;
     }
+    visibilitySaved.current = Math.max(visibilitySaved.current, sentVisibility);
     // Track the bumped revision so the chat snapshot's basis claim
     // stays honest across autosaves (WS-030).
     if (typeof res.data?.revision === 'number') {
@@ -696,6 +715,7 @@ export function ArticleForm({
         visibleToClients={visibleToClients}
         onVisibilityChange={(next) => {
           setVisibleToClients(next);
+          visibilityEdit.current += 1;
           markDirty();
         }}
       />

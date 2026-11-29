@@ -1,4 +1,4 @@
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, ConflictException } from '@nestjs/common';
 import type { Request } from 'express';
 import { createArticleSchema } from '@weavestream/shared';
 import { ArticlesController } from './articles.controller.js';
@@ -94,6 +94,22 @@ describe('ArticlesController create draft flag (#117)', () => {
     expect(svc.create).toHaveBeenCalledWith(ACTOR, COMPANY, BODY, expect.anything(), {
       draft: false,
     });
+  });
+
+  // The form from before the client portal default deny ticked the box by
+  // itself and sends no loadedRevision.
+  it('refuses a new visible article from a form that does not say it is current', async () => {
+    const svc = { create: jest.fn().mockResolvedValue({}) } as unknown as jest.Mocked<ArticlesService>;
+    const ctrl = new ArticlesController(svc);
+    const shown = { ...BODY, visibleToClients: true };
+    for (const draft of [true, false]) {
+      await expect(ctrl.create(ACTOR, COMPANY, shown, { draft }, REQ)).rejects.toBeInstanceOf(ConflictException);
+    }
+    expect(svc.create).not.toHaveBeenCalled();
+    await ctrl.create(ACTOR, COMPANY, { ...shown, loadedRevision: 0 }, {}, REQ);
+    // An API key has no form that could be stale.
+    await ctrl.create({ ...ACTOR, apiKeyId: 'k-1' }, COMPANY, shown, {}, REQ);
+    expect(svc.create).toHaveBeenCalledTimes(2);
   });
 
   it('keeps the flag out of the shared create DTO', () => {

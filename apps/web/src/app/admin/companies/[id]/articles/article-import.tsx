@@ -132,6 +132,8 @@ export function ArticleImportButton({
             ...identity,
             ...(folderId ? { folderId } : {}),
             visibleToClients,
+            // This screen always starts unticked.
+            ...(visibleToClients ? { loadedRevision: 0 } : {}),
             editorMode: 'markdown',
             markdownSource: item.markdownSource,
           }),
