@@ -130,7 +130,7 @@ export class SearchIndexService {
         ${title},
         ${bodyPublic},
         ${bodyInternal},
-        true,
+        ${asset.visibleToClients},
         ${asset.assetLayoutId}::uuid,
         ${asset.archivedAt},
         ${asset.updatedAt}

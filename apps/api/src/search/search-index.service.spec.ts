@@ -369,6 +369,7 @@ describe('SearchIndexService.upsertAsset', () => {
             name: 'Edge switch',
             assetLayoutId: 'layout-1',
             archivedAt: null,
+            visibleToClients: false,
             updatedAt: new Date('2026-01-01'),
             assetLayout: {
               fields: [
@@ -413,6 +414,13 @@ describe('SearchIndexService.upsertAsset', () => {
     });
     const values = insertValues(tx);
     expect(values).toContain('Core network\nSN-301');
+  });
+
+  it('writes the flag of the asset itself, not a fixed true', async () => {
+    const { tx } = client([TAG]);
+    await svc.upsertAsset(tx as unknown as Prisma.TransactionClient, ASSET, COMPANY);
+    expect(insertValues(tx)).toContain(false);
+    expect(insertValues(tx)).not.toContain(true);
   });
 
   it('skips the tag lookup for a legacy-only TAGS value and still indexes the other fields', async () => {

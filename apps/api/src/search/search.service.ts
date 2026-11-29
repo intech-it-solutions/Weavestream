@@ -9,6 +9,7 @@ import {
 import { PrismaService } from '../prisma/prisma.service.js';
 import type { AuthedUser } from '../common/current-user.decorator.js';
 import { entityHrefFor } from './entity-href.js';
+import { clientRecordSql, isClientReader } from '../client-visibility/client-visibility.js';
 import { clientReadableUploadSql } from '../uploads/client-upload-visibility.js';
 
 export type MentionKind = 'asset' | 'article' | 'password';
@@ -99,8 +100,8 @@ export class SearchService {
     const limit = Math.min(Math.max(req.limit ?? 10, 1), 50);
     const offset = Math.max(req.offset ?? 0, 0);
     const comprehensive = req.comprehensive === true;
-    const includeArchived = req.includeArchived === true;
-    const isClient = actor.role === 'CLIENT_USER';
+    const isClient = isClientReader(actor.role);
+    const includeArchived = req.includeArchived === true && !isClient;
     const ctx = requireTenantContext();
 
     const empty: SearchRunResult = {
@@ -122,9 +123,10 @@ export class SearchService {
     // company-scoped results; anything else yields the full allowed
     // scope.
     const hasGlobalScope =
-      ctx.isSuperAdmin ||
-      ctx.globalAccess === 'FULL' ||
-      ctx.globalAccess === 'READONLY';
+      !isClient &&
+      (ctx.isSuperAdmin ||
+        ctx.globalAccess === 'FULL' ||
+        ctx.globalAccess === 'READONLY');
     const allowed = new Set(ctx.allowedCompanyIds);
     let scopeIds: string[] | 'global' = 'global';
     if (req.companyId) {
@@ -207,18 +209,25 @@ export class SearchService {
     }
 
     if (isClient) {
-      // Defence in depth: even though `body_public` already omits
-      // hidden field text on assets and is empty for hidden articles,
-      // we refuse to match any row whose entire source record was
-      // marked `visible_to_clients = false`. This applies to Article,
-      // MonitoredDomain, and Password rows. Asset rows are always
-      // visible (with per-field redaction via body_public). Upload rows
-      // carry no flag of their own (the index row is always
-      // `visible_to_clients = true`), so each one is checked against
-      // its parent with the same rule `UploadsService.assertReadable`
-      // applies, in this one query so paging stays right.
+      // `body_public` holds only text of fields visible to clients, whatever
+      // the record's own state. Whether a client may know the record at all
+      // is asked of the source row, not of the index copy, with the rule
+      // every other client read uses. In this one query, so paging stays
+      // right. An entity type without a rule here is never found.
+      const shown = (table: 'assets' | 'articles' | 'passwords' | 'monitored_domains') =>
+        Prisma.sql`EXISTS (
+          SELECT 1 FROM ${Prisma.raw(table)} src
+          WHERE src.id = si.entity_id AND src.company_id = si.company_id
+            AND ${clientRecordSql('src')}
+        )`;
+      whereParts.push(Prisma.sql`(si.entity_type = 'upload' OR si.visible_to_clients = true)`);
       whereParts.push(
-        Prisma.sql`(si.entity_type NOT IN ('article', 'domain', 'password') OR si.visible_to_clients = true)`,
+        Prisma.sql`(CASE si.entity_type
+          WHEN 'asset' THEN ${shown('assets')}
+          WHEN 'article' THEN ${shown('articles')}
+          WHEN 'password' THEN ${shown('passwords')}
+          WHEN 'domain' THEN ${shown('monitored_domains')}
+          ELSE si.entity_type = 'upload' END)`,
       );
       whereParts.push(
         Prisma.sql`(si.entity_type <> 'upload' OR EXISTS (
@@ -409,7 +418,7 @@ export class SearchService {
     const layoutById = new Map(layouts.map((l) => [l.id, l]));
     const articleById = new Map(articles.map((a) => [a.id, a]));
     const uploadById = new Map(uploads.map((u) => [u.id, u]));
-    const isClient = actor.role === 'CLIENT_USER';
+    const isClient = isClientReader(actor.role);
 
     return rows.map((row) => {
       const company = companyById.get(row.company_id);

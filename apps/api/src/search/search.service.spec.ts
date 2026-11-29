@@ -527,6 +527,44 @@ describe('SearchService client upload visibility (M3)', () => {
   });
 });
 
+/**
+ * The index row is a copy that can lag: a client's hits are checked against
+ * the source row with the shared rule, whatever the index says.
+ */
+describe('SearchService hits for a client are checked against the source row', () => {
+  async function runAs(role: string) {
+    const { svc, queryRaw } = makeService();
+    const actor = makeActor(role as never);
+    await runWithTenantContext(makeCtx(actor), () =>
+      svc.search(actor, { q: 'gateway', companyId: COMPANY_ID, includeArchived: true }),
+    );
+    return capturedSql(queryRaw).sql;
+  }
+
+  it.each(['CLIENT_USER', 'SOMETHING_NEW'])('%s: every kind has its own source check', async (role) => {
+    const sql = await runAs(role);
+    for (const [kind, table] of [
+      ['asset', 'assets'], ['article', 'articles'], ['password', 'passwords'], ['domain', 'monitored_domains'],
+    ]) {
+      expect(sql).toMatch(
+        new RegExp(`WHEN '${kind}' THEN EXISTS \\(\\s*SELECT 1 FROM ${table} src\\s+WHERE src\\.id = si\\.entity_id AND src\\.company_id = si\\.company_id\\s+AND \\(src\\.visible_to_clients = TRUE AND src\\.archived_at IS NULL`),
+      );
+    }
+    expect(sql).toMatch(/ELSE si\.entity_type = 'upload' END/);
+    expect(sql).toContain('body_public_tsv');
+  });
+
+  it('CLIENT_USER: archived entries are out even when asked for', async () => {
+    expect(await runAs('CLIENT_USER')).toContain('si.archived_at IS NULL');
+  });
+
+  it('staff: no source check', async () => {
+    for (const role of ['OPERATOR', 'SUPER_ADMIN', 'CONTRACTOR']) {
+      expect(await runAs(role)).not.toContain('portal_co');
+    }
+  });
+});
+
 describe('SearchService result order (deterministic paging)', () => {
   it('ends ORDER BY with entity_type and entity_id so ties page stably', async () => {
     const actor = makeActor('OPERATOR');
