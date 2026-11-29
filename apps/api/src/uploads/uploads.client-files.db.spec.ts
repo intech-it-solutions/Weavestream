@@ -42,6 +42,8 @@ const U = {
   upperInVisible: id('eaa2'),
   upperRemovedFromHidden: id('eaa3'),
   mixedInHidden: id('eabc'),
+  removedFromArchived: id('e009'),
+  removedFromDeleted: id('e00a'),
 };
 
 function actor(role: 'OPERATOR' | 'CLIENT_USER'): AuthedUser {
@@ -154,6 +156,8 @@ describeIfDb('uploads: client access to files in hidden FILE fields (DB integrat
         row(U.upperInVisible),
         row(U.upperRemovedFromHidden),
         row(U.mixedInHidden),
+        row(U.removedFromArchived),
+        row(U.removedFromDeleted),
         row(U.unlinkedOwn, { attachedToId: null, uploaderId: null }),
       ],
     });
@@ -185,6 +189,9 @@ describeIfDb('uploads: client access to files in hidden FILE fields (DB integrat
       { version: 6, fieldValues: { [FIELD_HIDDEN]: 'a string', [FIELD_VISIBLE]: null, other: 42 } },
       { version: 7, fieldValues: { [FIELD_HIDDEN]: [1, 'x', null, [], { noUploadId: true }, { uploadId: 7 }] } },
       { version: 8, fieldValues: { [FIELD_HIDDEN]: [entry(U.upperRemovedFromHidden.toUpperCase())] } },
+      { version: 9, fieldValues: { [FIELD_ARCHIVED]: [entry(U.removedFromArchived)] } },
+      // A field that no longer exists.
+      { version: 10, fieldValues: { [id('f0ff')]: [entry(U.removedFromDeleted)] } },
     ];
     for (const v of versions) {
       await prisma.assetVersion.create({
@@ -254,6 +261,16 @@ describeIfDb('uploads: client access to files in hidden FILE fields (DB integrat
     expect(await readable(U.mixedInHidden, CLIENT)).toBe(false);
     expect(await readable(U.upperRemovedFromHidden, CLIENT)).toBe(false);
     expect(await readable(U.upperInVisible, CLIENT)).toBe(true);
+  });
+
+  // What an asset copy asks, so that it leaves these files out.
+  it('names the files removed from a hidden, archived or deleted field', async () => {
+    const all = Object.values(U).map((uploadId) => ({ id: uploadId, attachedToId: ASSET }));
+    const removed = await uploads.removedFromHiddenFields(COMPANY, all);
+    expect(removed).toEqual(
+      new Set([U.removedFromHidden, U.upperRemovedFromHidden, U.removedFromArchived, U.removedFromDeleted]),
+    );
+    expect(await uploads.removedFromHiddenFields(id('c0ff'), all)).toEqual(new Set());
   });
 
   it('keeps the files of an archived asset readable as before', async () => {
