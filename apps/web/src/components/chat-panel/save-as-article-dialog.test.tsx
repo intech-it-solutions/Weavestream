@@ -199,6 +199,24 @@ describe('SaveAsArticleDialog — destination locks', () => {
     );
   });
 
+  it.each([true, false])('a direct save (ticked: %s) is accepted as coming from a current form', async (ticked) => {
+    render(
+      <SaveAsArticleDialog open markdown={'# LLM title\n\nBody'} defaultCompanyId={MARKER.companyId} defaultTitle="LLM title" onClose={jest.fn()} />,
+    );
+    // Always starts unticked, so a tick is the user's own.
+    expect(screen.getByRole('checkbox')).not.toBeChecked();
+    if (ticked) fireEvent.click(screen.getByRole('checkbox'));
+    const create = screen.getByRole('button', { name: 'Create article' });
+    await waitFor(() => expect(create).toBeEnabled());
+    fireEvent.click(create);
+    const post = () => apiFetch.mock.calls.find(([, init]) => (init as RequestInit | undefined)?.method === 'POST');
+    await waitFor(() => expect(post()).toBeDefined());
+    const body = JSON.parse(String((post()![1] as RequestInit).body)) as Record<string, unknown>;
+    expect(body.visibleToClients).toBe(ticked);
+    if (ticked) expect(body.loadedRevision).toBe(0);
+    else expect(body).not.toHaveProperty('loadedRevision');
+  });
+
   it('without a marker, the free-form dialog keeps its LLM defaults and editable fields', () => {
     render(
       <SaveAsArticleDialog

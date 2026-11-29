@@ -247,6 +247,8 @@ export function SaveAsArticleDialog({
           title: t,
           folderId: folderId ?? undefined,
           visibleToClients,
+          // This dialog starts unticked; the server asks for a current form.
+          ...(visibleToClients ? { loadedRevision: 0 } : {}),
           editorMode: 'markdown',
           markdownSource: body,
         }),
