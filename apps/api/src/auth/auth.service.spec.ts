@@ -87,6 +87,22 @@ function makeService(
   return { svc, prisma, audit, backupCodes, lockout, mfa };
 }
 
+describe('AuthService.me memberships', () => {
+  it.each([
+    ['OPERATOR', {}],
+    ['CLIENT_USER', { company: { portalEnabled: true, archivedAt: null } }],
+  ] as const)('names %s no expired membership', async (role, portal) => {
+    const { svc, prisma } = makeService(true);
+    prisma.user.findUnique.mockResolvedValue({ id: USER.id, role, memberships: [], uiTheme: 'SYSTEM', uiAccent: 'LIME' });
+    await svc.me({ id: USER.id, role });
+    expect(prisma.user.findUnique.mock.calls[0]![0].include.memberships.where).toEqual({
+      revokedAt: null,
+      OR: [{ expiresAt: null }, { expiresAt: { gt: expect.any(Date) } }],
+      ...portal,
+    });
+  });
+});
+
 describe('AuthService.verifyMfa backup codes', () => {
   it('accepts a backup code, clears mfaPending, and audits backup usage', async () => {
     const { svc, prisma, audit, backupCodes } = makeService(true);

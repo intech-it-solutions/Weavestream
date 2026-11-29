@@ -475,6 +475,8 @@ export class AuthService {
         memberships: {
           where: {
             revokedAt: null,
+            // An expired membership grants nothing, so it names nothing.
+            OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
             ...(isClientReader(actor.role) ? { company: clientCompanyWhere() } : {}),
           },
           select: {

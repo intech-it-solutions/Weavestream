@@ -512,14 +512,17 @@ describe('MeService.profile memberships', () => {
     return findUnique.mock.calls[0]![0].select.memberships.where as Record<string, unknown>;
   };
 
-  it('names a client user only the companies whose portal is on', async () => {
+  const UNEXPIRED = [{ expiresAt: null }, { expiresAt: { gt: expect.any(Date) } }];
+
+  it('names a client user only the companies whose portal is on, by an unexpired membership', async () => {
     expect(await profileOf('CLIENT_USER')).toEqual({
       revokedAt: null,
+      OR: UNEXPIRED,
       company: { portalEnabled: true, archivedAt: null },
     });
   });
 
-  it('leaves internal users as they were', async () => {
-    expect(await profileOf('CONTRACTOR')).toEqual({ revokedAt: null });
+  it('asks nothing about the portal for internal users, but names no expired membership either', async () => {
+    expect(await profileOf('CONTRACTOR')).toEqual({ revokedAt: null, OR: UNEXPIRED });
   });
 });
