@@ -83,18 +83,18 @@ describe('IntegrationMatchFieldService', () => {
     await expect(dropdown.service.ensureMatchField(ADMIN, 'i-1', 'devices', LAYOUT_ID, META, 'asset_tag')).rejects.toBeInstanceOf(BadRequestException);
   });
 
-  it('creates the Halo site ID match field hidden from clients, and email and phone visible', async () => {
+  it('creates match fields and standard fields hidden from client users', async () => {
     const site = setup('halopsa', [field({})]);
     await site.service.ensureMatchField(ADMIN, 'i-1', 'sites', LAYOUT_ID, META);
     expect(site.layouts.addField.mock.calls[0]![2]).toEqual(expect.objectContaining({ slug: 'halo_site_id', visibleToClients: false }));
 
     const email = setup('google-workspace', [field({})]);
     await email.service.ensureMatchField(ADMIN, 'i-1', 'users', LAYOUT_ID, META);
-    expect(email.layouts.addField.mock.calls[0]![2]).toEqual(expect.objectContaining({ slug: 'email', visibleToClients: true }));
+    expect(email.layouts.addField.mock.calls[0]![2]).toEqual(expect.objectContaining({ slug: 'email', visibleToClients: false }));
 
     const phone = setup('halopsa', [field({})]);
     await phone.service.ensureMatchField(ADMIN, 'i-1', 'users', LAYOUT_ID, META, 'phone');
-    expect(phone.layouts.addField.mock.calls[0]![2]).toEqual(expect.objectContaining({ slug: 'phone', visibleToClients: true }));
+    expect(phone.layouts.addField.mock.calls[0]![2]).toEqual(expect.objectContaining({ slug: 'phone', visibleToClients: false }));
   });
 
   it('creates the Entra object ID standard field hidden from clients', async () => {

@@ -41,7 +41,6 @@ import { AuditLogService } from '../audit/audit.service.js';
 import { AUDIT_ACTIONS } from '../audit/audit-actions.js';
 import { EnvService } from '../config/env.service.js';
 import { IntegrationDriverRegistry } from './drivers/integration-driver.registry.js';
-import { defaultVisibleToClients } from './drivers/standard-resources.js';
 import { IntegrationSyncSchedulerService } from './integration-sync-scheduler.service.js';
 import type { AuthedUser } from '../common/current-user.decorator.js';
 import { Prisma, type IntegrationConnection } from '@prisma/client';
@@ -121,7 +120,8 @@ export async function ensureResourceDestination(
           position: index,
           isRequired: false,
           isUniquePerCompany: false,
-          visibleToClients: defaultVisibleToClients(field.sourceField),
+          // Client users see nothing unless an administrator shows the field.
+          visibleToClients: false,
           isPrimary: field.isPrimary,
           showInTable: field.showInTable,
           options: field.options as Prisma.InputJsonValue,

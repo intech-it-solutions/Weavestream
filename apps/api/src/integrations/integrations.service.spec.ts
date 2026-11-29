@@ -252,7 +252,7 @@ describe('ensureResourceDestination', () => {
     expect(prisma.integrationFieldMapping.createMany).toHaveBeenCalledTimes(1);
   });
 
-  it('creates a Halo site ID field hidden from clients and the name and email fields visible', async () => {
+  it('creates every recommended field hidden from client users', async () => {
     const identifiers: RecommendedDestination = {
       layout: { name: 'People', slug: 'people', icon: 'person', color: 'blue' },
       fields: [
@@ -276,8 +276,8 @@ describe('ensureResourceDestination', () => {
     await ensureResourceDestination(prisma, 'integration-1', 'people', identifiers);
     const created = prisma.assetField.createMany.mock.calls[0]![0].data as Array<{ slug: string; visibleToClients: boolean }>;
     expect(created.map((field) => [field.slug, field.visibleToClients])).toEqual([
-      ['name', true],
-      ['email', true],
+      ['name', false],
+      ['email', false],
       ['halo_site_id', false],
     ]);
   });

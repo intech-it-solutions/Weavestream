@@ -56,14 +56,6 @@ export const MATCH_KEYS = {
   haloSiteId: { field: 'halo_site_id', label: 'Halo site ID', type: 'TEXT', fieldHints: ['halo_site_id', 'site_id'] },
 } as const satisfies Record<string, StandardMatchKey>;
 
-/** Source identifiers are for staff, so they start hidden from client users. */
-const IDENTIFIER_SOURCE_FIELDS: ReadonlySet<string> = new Set(['entra_object_id', 'halo_site_id']);
-
-/** Whether a field an integration creates is visible to client users. An administrator can change it later. */
-export function defaultVisibleToClients(sourceField: string): boolean {
-  return !IDENTIFIER_SOURCE_FIELDS.has(sourceField);
-}
-
 /** Layout hints per kind of record; hint order wins, so keep shared kinds identical. */
 export const LAYOUT_HINTS = {
   computers: ['workstations', 'computers', 'laptops', 'desktops', 'servers', 'devices', 'configurations'],
