@@ -55,6 +55,9 @@ All notable changes to Weavestream are documented here. The format follows [Keep
 
 ### Security
 
+- **Managing accounts follows your own access.** Unless you are a super admin, you can no longer edit, reset or sign out an account that holds platform capabilities or default company access you do not hold. Creating a user together with a company membership now also needs `MEMBERSHIP_MANAGE` and a step-up confirmation, and giving an account more access voids setup links that someone else issued for it. See [Who can manage which account](/guides/permissions/#who-can-manage-which-account).
+- **Client users and files.** Client users can no longer open files of an asset that was permanently deleted. Whether a file belongs to a hidden field is decided the same way however its ID was saved, and a copied asset leaves out files that were removed from a hidden, archived or deleted field; the copy is then reported as incomplete and a move keeps the original.
+- **Request logging handles very long addresses without slowing down.**
 - **Next.js is updated to 16.4.6.** This fixes seven advisories published for 16.4.3: GHSA-pc58-hwjq-p385, GHSA-7qx7-33qx-rqx2, GHSA-f3mh-rxg3-f5g2, GHSA-rhh4-g77r-r9qj, GHSA-vvgp-ww4w-46vf, GHSA-vc7v-qv4w-wrv8 and GHSA-mfr8-8qww-v76h. Two can apply to a self-hosted install: the `/api` proxy forwards upstream responses (GHSA-pc58, response desync behind some HTTP/1.1 proxies), and the image optimizer is used (GHSA-7qx7, SVG accepted while disabled). The other five cover Edge runtime route handlers and `use cache`, which Weavestream does not use.
 
 ## [1.13.2] - 2026-11-16
