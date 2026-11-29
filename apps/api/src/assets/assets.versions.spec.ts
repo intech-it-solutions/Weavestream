@@ -141,6 +141,7 @@ function makeWorld() {
   const valuesFor = (assetId: string) => values.filter((v) => v.assetId === assetId);
 
   const tx = {
+    clientVisibilityTypeRule: { findFirst: jest.fn().mockResolvedValue(null) },
     assetLayout: { findUnique: jest.fn().mockResolvedValue(LAYOUT_ROW) },
     asset: {
       findMany: jest.fn(async ({ where }: { where: Where }) => {

@@ -130,6 +130,7 @@ function setup(options: {
   const created = asset();
   const selectedLayout = options.layout ?? layout;
   const tx = {
+    clientVisibilityTypeRule: { findFirst: jest.fn().mockResolvedValue(null) },
     assetLayout: { findUnique: jest.fn().mockResolvedValue(selectedLayout) },
     asset: {
       create: jest.fn().mockResolvedValue(created),
@@ -300,6 +301,39 @@ describe('AssetsService integration system writes', () => {
       tx,
       expect.objectContaining({ entityId: ids.asset, after: { integrationId: ids.integration, change: 'created' } }),
     );
+  });
+
+  it('creates hidden from clients without a type rule, shown with one, and audits the rule', async () => {
+    const hidden = setup();
+    await hidden.service.writeFromIntegration(input);
+    expect(hidden.tx.asset.create.mock.calls[0]![0].data).toMatchObject({ visibleToClients: false });
+
+    const shown = setup();
+    shown.tx.clientVisibilityTypeRule.findFirst.mockResolvedValue({ id: 'rule-1' });
+    await shown.service.writeFromIntegration(input);
+    expect(shown.tx.clientVisibilityTypeRule.findFirst).toHaveBeenCalledWith({
+      where: { companyId: ids.company, layoutId: ids.layout },
+      select: { id: true },
+    });
+    expect(shown.tx.asset.create.mock.calls[0]![0].data).toMatchObject({ visibleToClients: true });
+    expect(shown.audit.logWithClient).toHaveBeenCalledWith(
+      shown.tx,
+      expect.objectContaining({ after: expect.objectContaining({ visibleToClients: true }) }),
+    );
+  });
+
+  it('never writes the client flag on an update, and does not ask for a type rule', async () => {
+    const target = asset({ visibleToClients: true });
+    const { service, tx } = setup({ target, binding: binding() });
+    await service.writeFromIntegration({
+      ...input,
+      fieldValues: [{ ...input.fieldValues[0]!, value: 'edge-02' }],
+    });
+    expect(tx.asset.updateMany).toHaveBeenCalled();
+    for (const [args] of tx.asset.updateMany.mock.calls) {
+      expect((args as { data: object }).data).not.toHaveProperty('visibleToClients');
+    }
+    expect(tx.clientVisibilityTypeRule.findFirst).not.toHaveBeenCalled();
   });
 
   it('joins a caller page transaction instead of nesting a transaction', async () => {

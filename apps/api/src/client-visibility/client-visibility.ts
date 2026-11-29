@@ -48,6 +48,23 @@ export function clientFieldOnly(
   return isClientReader(role) ? { visibleToClients: true, archivedAt: null } : {};
 }
 
+/**
+ * Whether a new asset starts shown: only when its company has a type rule for
+ * the layout. Asked once, on create; later changes of the rule or the asset do
+ * not consult it again.
+ */
+export async function newAssetShown(
+  tx: Pick<Prisma.TransactionClient, 'clientVisibilityTypeRule'>,
+  companyId: string,
+  layoutId: string,
+): Promise<boolean> {
+  const rule = await tx.clientVisibilityTypeRule.findFirst({
+    where: { companyId, layoutId },
+    select: { id: true },
+  });
+  return rule !== null;
+}
+
 /** Row form, for a row already loaded with its company. */
 export function isShownToClients(row: {
   visibleToClients: boolean;

@@ -61,6 +61,7 @@ import {
   clientOnly,
   clientRecordWhere,
   isClientReader,
+  newAssetShown,
 } from '../client-visibility/client-visibility.js';
 import type { AuthedUser } from '../common/current-user.decorator.js';
 import { INTEGRATION_WRITE_ACTOR } from '../common/integration-write-actor.js';
@@ -1170,6 +1171,7 @@ export class AssetsService {
     }
 
     const asset = await this.prisma.$transaction(async (tx) => {
+      const visibleToClients = await newAssetShown(tx, companyId, layout.id);
       let created: Asset;
       try {
         created = await tx.asset.create({
@@ -1179,6 +1181,7 @@ export class AssetsService {
             name,
             externalId: input.externalId ?? null,
             externalSource: input.externalSource ?? null,
+            visibleToClients,
             createdBy: actor.id,
             updatedBy: actor.id,
           },
@@ -1237,6 +1240,7 @@ export class AssetsService {
       after: {
         name: asset.name,
         assetLayoutId: layout.id,
+        visibleToClients: asset.visibleToClients,
         // Accepted plaintext copy (WS-004) — full field values incl. hidden
         // fields. Secondary store; see docs/security/data-retention.md.
         fieldValues: validated,
@@ -2319,6 +2323,7 @@ export class AssetsService {
           input.auditActorId,
           INTEGRATION_AUDIT_META,
         );
+        const visibleToClients = await newAssetShown(tx, input.companyId, input.assetLayoutId);
         let row: Asset;
         try {
           row = await tx.asset.create({
@@ -2328,6 +2333,7 @@ export class AssetsService {
               name: nameToWrite,
               externalId: input.externalId,
               externalSource: input.externalSource ?? null,
+              visibleToClients,
               createdBy: INTEGRATION_WRITE_ACTOR,
               updatedBy: INTEGRATION_WRITE_ACTOR,
             },
@@ -2372,7 +2378,11 @@ export class AssetsService {
           companyId: input.companyId,
           ip: INTEGRATION_AUDIT_META.ip,
           userAgent: INTEGRATION_AUDIT_META.userAgent,
-          after: { integrationId: input.integrationId, change: 'created' },
+          after: {
+            integrationId: input.integrationId,
+            change: 'created',
+            ...(visibleToClients ? { visibleToClients } : {}),
+          },
         });
         return { row, canonicalValues };
       });
@@ -2637,7 +2647,8 @@ export class AssetsService {
     await this.prisma.$transaction(async (tx) => {
       await tx.asset.updateMany({
         where: { id, companyId },
-        data: { archivedAt: null, updatedBy: actor.id },
+        // Comes back hidden: showing it again is a new decision.
+        data: { archivedAt: null, visibleToClients: false, updatedBy: actor.id },
       });
       await this.searchIndex.upsertAsset(tx, id, companyId);
     });
@@ -2655,8 +2666,12 @@ export class AssetsService {
       companyId,
       ip: meta.ip,
       userAgent: meta.userAgent,
-      before: { archivedAt: existing.archivedAt },
-      after: { archivedAt: null, cascadedPasswords: cascade.restored },
+      before: { archivedAt: existing.archivedAt, visibleToClients: existing.visibleToClients },
+      after: {
+        archivedAt: null,
+        visibleToClients: false,
+        cascadedPasswords: cascade.restored,
+      },
     });
     return this.get(actor, companyId, id);
   }

@@ -2668,6 +2668,7 @@ describe('Breeze foundational asset composition', () => {
     const tx = {
       integrationSyncRun: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
       assetLayout: assetLayoutReads,
+      clientVisibilityTypeRule: { findFirst: jest.fn().mockResolvedValue(null) },
       asset: {
         ...assetReads,
         create: jest.fn(async ({ data }: { data: Omit<StoredAsset, 'id' | 'fieldValues' | 'createdAt' | 'updatedAt'> }) => {

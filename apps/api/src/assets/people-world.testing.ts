@@ -66,6 +66,7 @@ export function peopleWorld({ Service, coBindSources, oidUnmapped = [], writeOpt
   };
   const client: any = {
     assetLayout: { findUnique: async () => layout },
+    clientVisibilityTypeRule: { findFirst: async () => null },
     asset: {
       findUnique: async ({ where }: any) => (assets.has(where.id) ? load(assets.get(where.id)) : null),
       findFirst: async ({ where }: any) => { const a = [...assets.values()].find((x) => assetMatches(where, x)); return a ? load(a) : null; },
