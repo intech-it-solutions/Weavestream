@@ -202,6 +202,27 @@ describe('MfaSetupClient', () => {
     expect(await screen.findByText(/Sign in again to set up two-factor authentication/)).toBeInTheDocument();
   });
 
+  it('shows the server message when a verify code was already used', async () => {
+    apiFetch.mockImplementation(async (path: string) =>
+      path === '/auth/mfa/enroll'
+        ? { ok: true, status: 200, data: ENROLL }
+        : {
+            ok: false,
+            status: 401,
+            problem: { status: 401, detail: 'That code was already used. Wait for the next one.' },
+          },
+    );
+    render(<MfaSetupClient />);
+    await waitFor(() => expect(screen.getByLabelText('6-digit code')).toBeEnabled());
+    fireEvent.change(screen.getByLabelText('6-digit code'), { target: { value: '123456' } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Verify & enable' }));
+    });
+
+    expect(screen.getByRole('alert')).toHaveTextContent('That code was already used. Wait for the next one.');
+    expect(push).not.toHaveBeenCalled();
+  });
+
   it('goes straight home when no codes are returned', async () => {
     // The non-first-time path: `/auth/mfa/verify` answers `{ ok: true }`
     // with no codes, so there is nothing to acknowledge.

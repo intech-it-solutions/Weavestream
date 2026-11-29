@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { problemMessage } from '@weavestream/shared';
 import { apiFetch } from '../../../lib/api';
 import { Btn, Field, Input } from '../../../components/ui';
 import { leaveAuthPage } from '../../../lib/leave-auth-page';
@@ -22,7 +23,13 @@ export default function MfaChallengeForm({ next = null }: { next?: string | null
     });
     setPending(false);
     if (!res.ok) {
-      setError('Invalid code.');
+      // Same mapping as the step-up dialog: a rate limit, else the server's
+      // message, else the fixed text.
+      setError(
+        res.status === 429
+          ? 'Too many attempts. Wait a moment and try again.'
+          : (problemMessage(res.problem) ?? 'Invalid code.'),
+      );
       return;
     }
     leaveAuthPage(next, router.push);

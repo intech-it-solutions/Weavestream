@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { apiFetch } from '../../../lib/api';
+import { problemMessage } from '@weavestream/shared';
 import { copyToClipboard } from '@weavestream/shared/browser';
 import {
   BackupCodeList,
@@ -71,7 +72,13 @@ export default function MfaSetupClient({ next = null }: { next?: string | null }
     });
     setPending(false);
     if (!res.ok) {
-      setError('Invalid code. Try again.');
+      // Same mapping as the step-up dialog: a rate limit, else the server's
+      // message, else the fixed text.
+      setError(
+        res.status === 429
+          ? 'Too many attempts. Wait a moment and try again.'
+          : (problemMessage(res.problem) ?? 'Invalid code. Try again.'),
+      );
       return;
     }
     if (res.data?.backupCodes?.length) {
