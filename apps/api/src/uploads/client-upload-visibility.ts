@@ -28,8 +28,8 @@ export function jsonArraySql(value: Prisma.Sql): Prisma.Sql {
  *                   only for its uploader
  *   anything else, including no type -> not readable
  *
- * Upload ids inside JSON were stored as typed, so they are compared in
- * lower case (`uploads.id` is a uuid, whose text form is lower case).
+ * Upload ids inside JSON are compared in lower case (`uploads.id` is a uuid,
+ * whose text form is lower case).
  *
  * A soft-deleted upload is not readable. `uploadAlias` is the alias of the
  * `uploads` row in the surrounding query (a constant of the caller, never
@@ -37,13 +37,9 @@ export function jsonArraySql(value: Prisma.Sql): Prisma.Sql {
  */
 export function clientReadableUploadSql(uploadAlias: 'u', actorId: string): Prisma.Sql {
   const u = Prisma.raw(uploadAlias);
-  // An `asset_field_values afv` row whose array holds this upload. Unnested
-  // rather than `@>`: containment is case-sensitive.
-  const valueHoldsUpload = Prisma.sql`EXISTS (
-            SELECT 1 FROM ${jsonArraySql(Prisma.sql`afv.value`)} AS held(elem)
-            WHERE jsonb_typeof(held.elem) = 'object'
-              AND lower(held.elem ->> 'uploadId') = ${u}.id::text
-          )`;
+  // The `bool_or` is one pass over the company's FILE values: TRUE when a
+  // visible field holds the upload, FALSE when only others do, NULL when none
+  // does. A simple CASE evaluates its operand once.
   return Prisma.sql`(
     ${u}.deleted_at IS NULL
     AND CASE ${u}.attached_to_type
@@ -76,33 +72,34 @@ export function clientReadableUploadSql(uploadAlias: 'u', actorId: string): Pris
           SELECT 1 FROM assets pa
           WHERE pa.id = ${u}.attached_to_id AND pa.company_id = ${u}.company_id
         ) THEN FALSE
-        WHEN EXISTS (
-          SELECT 1 FROM asset_field_values afv
+        ELSE CASE (
+          SELECT bool_or(f.visible_to_clients AND f.archived_at IS NULL)
+          FROM asset_field_values afv
           JOIN asset_fields f ON f.id = afv.asset_field_id AND f.field_type = 'FILE'
+          CROSS JOIN LATERAL ${jsonArraySql(Prisma.sql`afv.value`)} AS held(elem)
           WHERE afv.company_id = ${u}.company_id
-            AND f.visible_to_clients = TRUE AND f.archived_at IS NULL
-            AND ${valueHoldsUpload}
-        ) THEN TRUE
-        WHEN EXISTS (
-          SELECT 1 FROM asset_field_values afv
-          JOIN asset_fields f ON f.id = afv.asset_field_id AND f.field_type = 'FILE'
-          WHERE afv.company_id = ${u}.company_id
-            AND ${valueHoldsUpload}
-        ) THEN FALSE
-        WHEN ${u}.attached_to_id IS NOT NULL THEN NOT EXISTS (
-          SELECT 1 FROM asset_versions v
-          CROSS JOIN LATERAL jsonb_each(
-            CASE WHEN jsonb_typeof(v.field_values) = 'object' THEN v.field_values ELSE '{}'::jsonb END
-          ) AS k(field_id, field_value)
-          CROSS JOIN LATERAL ${jsonArraySql(Prisma.sql`k.field_value`)} AS e(elem)
-          LEFT JOIN asset_fields af ON af.id::text = k.field_id
-          WHERE v.company_id = ${u}.company_id
-            AND v.asset_id = ${u}.attached_to_id
-            AND jsonb_typeof(e.elem) = 'object'
-            AND lower(e.elem ->> 'uploadId') = ${u}.id::text
-            AND (af.id IS NULL OR af.visible_to_clients = FALSE OR af.archived_at IS NOT NULL)
+            AND jsonb_typeof(held.elem) = 'object'
+            AND lower(held.elem ->> 'uploadId') = ${u}.id::text
         )
-        ELSE COALESCE(${u}.uploader_id = ${actorId}::uuid, FALSE) END
+        WHEN TRUE THEN TRUE
+        WHEN FALSE THEN FALSE
+        ELSE CASE
+          WHEN ${u}.attached_to_id IS NOT NULL THEN NOT EXISTS (
+            SELECT 1 FROM asset_versions v
+            CROSS JOIN LATERAL jsonb_each(
+              CASE WHEN jsonb_typeof(v.field_values) = 'object' THEN v.field_values ELSE '{}'::jsonb END
+            ) AS k(field_id, field_value)
+            CROSS JOIN LATERAL ${jsonArraySql(Prisma.sql`k.field_value`)} AS e(elem)
+            LEFT JOIN asset_fields af ON af.id::text = k.field_id
+            WHERE v.company_id = ${u}.company_id
+              AND v.asset_id = ${u}.attached_to_id
+              AND jsonb_typeof(e.elem) = 'object'
+              AND lower(e.elem ->> 'uploadId') = ${u}.id::text
+              AND (af.id IS NULL OR af.visible_to_clients = FALSE OR af.archived_at IS NOT NULL)
+          )
+          ELSE COALESCE(${u}.uploader_id = ${actorId}::uuid, FALSE) END
+        END
+      END
       ELSE FALSE
     END
   )`;

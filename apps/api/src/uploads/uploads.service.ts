@@ -1894,7 +1894,7 @@ export class UploadsService {
       where: { id: { in: ids }, companyId, deletedAt: null },
       select: { id: true, thumbnailKey: true },
     });
-    // Values saved before ids were lower-cased on write may hold upper case.
+    // Upload ids are compared in lower case.
     const byId = new Map(rows.map((r) => [r.id, r]));
     return entries.map((entry) => {
       const row = byId.get(entry.uploadId?.toLowerCase());
@@ -2058,13 +2058,9 @@ export class UploadsService {
    * row maps `AssetField.id` to the field's value, so one query finds the
    * pairs; company and ids are bound, nothing is interpolated.
    *
-   * Limits: a version row an operator redacted, or one pruned past the
-   * history cap, no longer names the file.
-   *
-   * Also used by an asset copy, which must not turn such a file into a plain
-   * attachment of the copy (the copy has no history to hide it by).
+   * Answers from the version rows that are kept, unredacted.
    */
-  async removedFromHiddenFields(
+  private async removedFromHiddenFields(
     companyId: string,
     uploads: Array<{ id: string; attachedToId: string | null }>,
   ): Promise<Set<string>> {
@@ -2093,12 +2089,34 @@ export class UploadsService {
   }
 
   /**
+   * Which of `uploads` an asset copy must leave out: files that no field
+   * visible to clients holds while a hidden or archived one does (on any
+   * asset of the company), and files that version history held in such a
+   * field. On the original those facts keep them from client users; a plain
+   * attachment of the copy would carry neither. History counts here even when
+   * a visible field names the original, because it does not name the copy.
+   */
+  async withheldByFields(
+    companyId: string,
+    uploads: Array<{ id: string; attachedToId: string | null }>,
+  ): Promise<Set<string>> {
+    if (uploads.length === 0) return new Set();
+    const refs = await this.fileFieldReferences(
+      companyId,
+      uploads.map((u) => u.id),
+    );
+    const withheld = await this.removedFromHiddenFields(companyId, uploads);
+    for (const [uploadId, ref] of refs) if (!ref.visible) withheld.add(uploadId);
+    return withheld;
+  }
+
+  /**
    * Which of `uploadIds` appear in a FILE field value, and whether any such
    * field is visible to clients. An asset upload row records only the
    * asset id, so the field's hidden flag is found here, from the
    * `asset_field_values` JSON (`[{ uploadId, ... }]`). One query for the
-   * whole batch, scoped to the company; ids are bound values. The stored id
-   * is compared in lower case: older rows hold it as it was typed.
+   * whole batch, scoped to the company; ids are bound values. Upload ids
+   * are compared in lower case.
    *
    * The referencing asset need not be the one the upload is attached to:
    * only staff can write such a value (client memberships are read-only),

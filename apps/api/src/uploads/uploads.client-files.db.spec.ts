@@ -23,6 +23,7 @@ const id = (suffix: string) => `3fc00000-0000-4000-8000-${suffix.padStart(12, '0
 const COMPANY = id('c001');
 const LAYOUT = id('d001');
 const ASSET = id('b001');
+const OTHER_ASSET = id('b002');
 const FIELD_VISIBLE = id('f001');
 const FIELD_HIDDEN = id('f002');
 const FIELD_ARCHIVED = id('f003');
@@ -44,6 +45,8 @@ const U = {
   mixedInHidden: id('eabc'),
   removedFromArchived: id('e009'),
   removedFromDeleted: id('e00a'),
+  // On ASSET's panel, but held by a hidden field of another asset.
+  heldByOtherAssetHidden: id('e00b'),
 };
 
 function actor(role: 'OPERATOR' | 'CLIENT_USER'): AuthedUser {
@@ -130,6 +133,9 @@ describeIfDb('uploads: client access to files in hidden FILE fields (DB integrat
     await prisma.asset.create({
       data: { id: ASSET, companyId: COMPANY, assetLayoutId: LAYOUT, name: 'Spec asset' },
     });
+    await prisma.asset.create({
+      data: { id: OTHER_ASSET, companyId: COMPANY, assetLayoutId: LAYOUT, name: 'Other spec asset' },
+    });
     const row = (uploadId: string, over: Partial<Prisma.UploadUncheckedCreateInput> = {}) => ({
       id: uploadId,
       companyId: COMPANY,
@@ -158,6 +164,7 @@ describeIfDb('uploads: client access to files in hidden FILE fields (DB integrat
         row(U.mixedInHidden),
         row(U.removedFromArchived),
         row(U.removedFromDeleted),
+        row(U.heldByOtherAssetHidden),
         row(U.unlinkedOwn, { attachedToId: null, uploaderId: null }),
       ],
     });
@@ -174,6 +181,7 @@ describeIfDb('uploads: client access to files in hidden FILE fields (DB integrat
           7,
           null,
         ] },
+        { companyId: COMPANY, assetId: OTHER_ASSET, assetFieldId: FIELD_HIDDEN, value: [entry(U.heldByOtherAssetHidden)] },
         { companyId: COMPANY, assetId: ASSET, assetFieldId: FIELD_ARCHIVED, value: [entry(U.inArchived)] },
       ],
     });
@@ -264,13 +272,13 @@ describeIfDb('uploads: client access to files in hidden FILE fields (DB integrat
   });
 
   // What an asset copy asks, so that it leaves these files out.
-  it('names the files removed from a hidden, archived or deleted field', async () => {
+  it('names the files a hidden, archived or deleted field holds or held, on any asset', async () => {
     const all = Object.values(U).map((uploadId) => ({ id: uploadId, attachedToId: ASSET }));
-    const removed = await uploads.removedFromHiddenFields(COMPANY, all);
-    expect(removed).toEqual(
-      new Set([U.removedFromHidden, U.upperRemovedFromHidden, U.removedFromArchived, U.removedFromDeleted]),
+    const withheld = await uploads.withheldByFields(COMPANY, all);
+    expect(withheld).toEqual(
+      new Set([U.inHidden, U.upperInHidden, U.mixedInHidden, U.inArchived, U.heldByOtherAssetHidden, U.removedFromHidden, U.upperRemovedFromHidden, U.removedFromArchived, U.removedFromDeleted]),
     );
-    expect(await uploads.removedFromHiddenFields(id('c0ff'), all)).toEqual(new Set());
+    expect(await uploads.withheldByFields(id('c0ff'), all)).toEqual(new Set());
   });
 
   it('keeps the files of an archived asset readable as before', async () => {

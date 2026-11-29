@@ -467,6 +467,38 @@ describe('UploadsService: a field value stored with an upper-case upload id', ()
   });
 });
 
+describe('UploadsService.withheldByFields (asset copy)', () => {
+  const ask = (svc: UploadsService, ids: string[]) =>
+    svc.withheldByFields(CO, ids.map((uploadId) => ({ id: uploadId, attachedToId: 'asset-1' })));
+
+  it('names files a hidden or archived field holds now, on any asset of the company', async () => {
+    const { service } = build(
+      [],
+      [
+        fileValue(['u-hidden'], { visibleToClients: false }),
+        fileValue(['u-archived'], { visibleToClients: true, archivedAt: new Date('2026-02-01T00:00:00Z') }),
+        fileValue(['u-visible', 'u-both'], { visibleToClients: true }),
+        fileValue(['u-both'], { visibleToClients: false }),
+      ],
+    );
+    expect(await ask(service, ['u-hidden', 'u-archived', 'u-visible', 'u-both', 'u-panel'])).toEqual(
+      new Set(['u-hidden', 'u-archived']),
+    );
+  });
+
+  it('names files that history held in a hidden field', async () => {
+    const { service } = build([], [], [{ uploadId: 'u-removed' }]);
+    expect(await ask(service, ['u-removed', 'u-panel'])).toEqual(new Set(['u-removed']));
+  });
+
+  it('asks nothing for an empty list', async () => {
+    const { service, fieldQuery, historyQuery } = build([], []);
+    expect(await ask(service, [])).toEqual(new Set());
+    expect(fieldQuery).not.toHaveBeenCalled();
+    expect(historyQuery).not.toHaveBeenCalled();
+  });
+});
+
 describe('client upload rule SQL', () => {
   const { sql } = Prisma.sql`${clientReadableUploadSql('u', '99999999-9999-4999-8999-999999999999')}`;
 
@@ -481,6 +513,15 @@ describe('client upload rule SQL', () => {
   it('compares stored upload ids case-insensitively, in values and in history', () => {
     expect(sql).not.toContain('@>');
     expect(sql).not.toMatch(/[^r]\(\w+\.elem ->> 'uploadId'\) =/);
-    expect(sql.match(/lower\(\w+\.elem ->> 'uploadId'\) = u\.id::text/g)).toHaveLength(3);
+    // Once for the current values, once for history.
+    expect(sql.match(/lower\(\w+\.elem ->> 'uploadId'\) = u\.id::text/g)).toHaveLength(2);
+  });
+
+  it('reads the company\'s FILE values once per upload, as one three-way answer', () => {
+    expect(sql.match(/FROM asset_field_values/g)).toHaveLength(1);
+    // TRUE / FALSE / no row (NULL, so neither WHEN matches and ELSE decides).
+    expect(sql).toMatch(
+      /CASE \(\s+SELECT bool_or\(f\.visible_to_clients AND f\.archived_at IS NULL\)[\s\S]+?\)\s+WHEN TRUE THEN TRUE\s+WHEN FALSE THEN FALSE\s+ELSE CASE/,
+    );
   });
 });

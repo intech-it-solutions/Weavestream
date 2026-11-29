@@ -79,6 +79,10 @@ const U = {
   purgedAsset: id('e019'),
   purgedAssetNamedElsewhere: id('e01a'),
   assetInOtherCompany: id('e01b'),
+  // Held by a visible and a hidden field at once, and by a visible one twice.
+  inVisibleAndHidden: id('e01c'),
+  inVisibleTwice: id('e01d'),
+  inHiddenAndArchived: id('e01e'),
   // The stored value or version holds the id in upper case.
   upperInHiddenField: id('eaa1'),
   upperInVisibleField: id('eaa2'),
@@ -99,6 +103,8 @@ const ALLOWED: string[] = [
   U.panelHeldHiddenOnlyInOtherCompany,
   U.embeddedInHtmlArticle,
   U.upperInVisibleField,
+  U.inVisibleAndHidden,
+  U.inVisibleTwice,
 ];
 const ALL = Object.values(U);
 /** The operator is not on this password's own list, so staff do not see its files either. */
@@ -302,6 +308,9 @@ describeIfDb('search: client upload visibility (DB integration, M3)', () => {
         file(U.purgedAsset, 'purged asset', { attachedToId: PURGED_ASSET }),
         file(U.purgedAssetNamedElsewhere, 'purged asset, named by another', { attachedToId: PURGED_ASSET }),
         file(U.assetInOtherCompany, 'asset in other company', { attachedToId: ASSET_OTHER_CO }),
+        file(U.inVisibleAndHidden, 'in visible and hidden field'),
+        file(U.inVisibleTwice, 'in visible field twice'),
+        file(U.inHiddenAndArchived, 'in hidden and archived field'),
         file(U.upperInHiddenField, 'upper case in hidden field'),
         file(U.upperInVisibleField, 'upper case in visible field'),
         file(U.upperRemovedFromHidden, 'upper case removed from hidden field'),
@@ -311,8 +320,9 @@ describeIfDb('search: client upload visibility (DB integration, M3)', () => {
     const entry = (uploadId: string) => ({ uploadId, filename: 'f.txt' });
     await prisma.assetFieldValue.createMany({
       data: [
-        { companyId: CO, assetId: ASSET, assetFieldId: F_VISIBLE, value: [entry(U.inVisibleField), entry(U.purgedAssetNamedElsewhere), entry(U.upperInVisibleField.toUpperCase())] },
-        { companyId: CO, assetId: ASSET, assetFieldId: F_HIDDEN, value: [entry(U.inHiddenField), entry(U.upperInHiddenField.toUpperCase())] },
+        { companyId: CO, assetId: ASSET, assetFieldId: F_VISIBLE, value: [entry(U.inVisibleField), entry(U.purgedAssetNamedElsewhere), entry(U.upperInVisibleField.toUpperCase()), entry(U.inVisibleAndHidden), entry(U.inVisibleTwice), entry(U.inVisibleTwice), 7, null] },
+        { companyId: CO, assetId: ASSET, assetFieldId: F_HIDDEN, value: [entry(U.inHiddenField), entry(U.upperInHiddenField.toUpperCase()), entry(U.inVisibleAndHidden), entry(U.inHiddenAndArchived)] },
+        { companyId: CO, assetId: ASSET, assetFieldId: F_ARCHIVED, value: [entry(U.inHiddenAndArchived)] },
         // Company 2 value naming a company 1 upload: must not count for it.
         { companyId: CO2, assetId: ASSET_OTHER_CO, assetFieldId: F_HIDDEN, value: [entry(U.panelHeldHiddenOnlyInOtherCompany)] },
       ],
@@ -449,6 +459,9 @@ describeIfDb('search: client upload visibility (DB integration, M3)', () => {
 
   it('agrees with UploadsService.get for every upload', async () => {
     const hits = new Set(await ids(CLIENT));
+    // Both answers occur, so agreement is not two empty or two full sets.
+    expect(hits.size).toBeGreaterThan(0);
+    expect(hits.size).toBeLessThan(ALL.length);
     for (const uploadId of ALL) {
       let readable = true;
       try {

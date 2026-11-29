@@ -2648,7 +2648,7 @@ export class AssetsService {
       if (!fileFieldIds.has(v.assetFieldId) || !Array.isArray(v.value)) continue;
       for (const e of v.value as unknown[]) {
         const uploadId = (e as { uploadId?: unknown } | null)?.uploadId;
-        // Older values hold the id as it was typed; `uploads.id` is lower case.
+        // Upload ids are compared in lower case.
         if (typeof uploadId === 'string') fieldUploadIds.add(uploadId.toLowerCase());
       }
     }
@@ -2706,11 +2706,9 @@ export class AssetsService {
     // The copy already exists, so a failure here never fails it; but it does
     // stop a move from archiving the original, which still holds the file.
     //
-    // A file that was removed from a hidden, archived or deleted field still
-    // sits on the asset, kept from client users only by the asset's version
-    // history. The copy starts with no such history, so it would show the
-    // file: it is not copied. That counts as incomplete, because staff do see
-    // the file on the original.
+    // A panel file that a hidden, archived or deleted field holds or held is
+    // left out (see `withheldByFields`). That counts as incomplete, because
+    // staff do see the file on the original.
     try {
       const panel = await this.prisma.upload.findMany({
         where: {
@@ -2722,15 +2720,15 @@ export class AssetsService {
         },
         select: { id: true },
       });
-      const removedFromHidden = await this.uploads.removedFromHiddenFields(
+      const withheld = await this.uploads.withheldByFields(
         sourceCompanyId,
         panel.map((u) => ({ id: u.id, attachedToId: id })),
       );
       for (const u of panel) {
-        if (removedFromHidden.has(u.id)) {
+        if (withheld.has(u.id)) {
           attachmentsIncomplete = true;
           this.logger.warn(
-            `Copy ${created.id} of ${id}: attachment ${u.id} not copied: it was removed from a field hidden from client users.`,
+            `Copy ${created.id} of ${id}: attachment ${u.id} not copied: it belongs or belonged to a field hidden from client users.`,
           );
           continue;
         }

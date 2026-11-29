@@ -78,14 +78,22 @@ function isEmptyValue(value: unknown): boolean {
   );
 }
 
-/** JSON with object keys sorted, so key order never reads as a change. */
+/**
+ * JSON with object keys sorted, so key order never reads as a change. Nor
+ * does the case of a FILE entry's `uploadId`: it is stored in lower case now,
+ * and saving an older value must not look like another file.
+ */
 function stableStringify(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(stableStringify).join(',')}]`;
   if (value && typeof value === 'object') {
     const obj = value as Record<string, unknown>;
     return `{${Object.keys(obj)
       .sort()
-      .map((k) => `${JSON.stringify(k)}:${stableStringify(obj[k])}`)
+      .map((k) => {
+        const v = obj[k];
+        const compared = k === 'uploadId' && typeof v === 'string' ? v.toLowerCase() : v;
+        return `${JSON.stringify(k)}:${stableStringify(compared)}`;
+      })
       .join(',')}}`;
   }
   return JSON.stringify(value ?? null);

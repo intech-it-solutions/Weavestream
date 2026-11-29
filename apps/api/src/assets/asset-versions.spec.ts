@@ -69,6 +69,23 @@ describe('diffAssetSnapshots', () => {
   });
 });
 
+describe('an upload id that changes only in case', () => {
+  const withFile = (uploadId: string, filename = 'f.pdf') =>
+    snap({ fieldValues: { [F_HOST]: 'edge-01', [F_NOTE]: [{ uploadId, filename }] } });
+
+  it('is not a change', () => {
+    expect(diffAssetSnapshots(withFile('ABCDEF'), withFile('abcdef'))).toEqual([]);
+  });
+
+  it('still reports another file, another name, or case in any other value', () => {
+    expect(diffAssetSnapshots(withFile('abcdef'), withFile('abcde0'))).toEqual([F_NOTE]);
+    expect(diffAssetSnapshots(withFile('abcdef', 'F.pdf'), withFile('abcdef'))).toEqual([F_NOTE]);
+    expect(
+      diffAssetSnapshots(snap(), snap({ fieldValues: { [F_HOST]: 'EDGE-01' } })),
+    ).toEqual([F_HOST]);
+  });
+});
+
 describe('recordAssetVersion', () => {
   function makeTx(opts: {
     max: number | null;
