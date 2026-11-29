@@ -49,11 +49,11 @@ The portal switch, the flag on an asset or a file, the contact details switch an
 
 Everything starts hidden: hand-made, imported, copied, synced and created by the AI assistant. The one exception is a rule that shows new assets of one type in one company. A rule is applied once, when the asset is created; it never changes existing assets.
 
-A sync never changes what a person chose, and never shows an article. Restoring an archived asset or article brings it back hidden, and restoring an older version of an article never turns its flag on. A layout save that does not mention a field's flag leaves it as it was.
+A sync never changes what a person chose, and never shows an article. Restoring an archived asset or article brings it back hidden, and restoring an older version of an article never turns its flag on. Discarding a draft that changed the flag hides the article, even if its last published version was shown. A layout save that does not mention a field's flag leaves it as it was.
 
 ### What is closed
 
-Client users reach a fixed list of read routes. Everything else is refused: AI chat, AI apps (MCP), API keys, IPAM, expiries, related items, search, tags, stars, exports and version history. They can change their own account and nothing else.
+Client users reach a fixed list of read routes. Everything else is refused: AI chat, AI apps (MCP), API keys, IPAM, expiries, related items, tags, stars, exports, version history and its restore, alerts, SSO settings, and linking or unlinking a single sign-on account. Search is open and finds only what is shown. They can change their own account and nothing else.
 
 ## Server-Side Enforcement
 

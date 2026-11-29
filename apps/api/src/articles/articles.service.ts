@@ -778,12 +778,10 @@ export class ArticlesService {
       // state: Publish runs through this same method, so a draft write
       // queued behind it sees the published row and cannot re-hide it.
       // Tenant scope rides the WHERE (raw SQL skips the middleware).
-      const locked = await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`
-        SELECT id FROM articles
-        WHERE id = ${id}::uuid AND company_id = ${companyId}::uuid
-        FOR UPDATE
-      `);
-      if (locked.length === 0) throw new NotFoundException();
+      // The client flag is read under the lock: a draft that turns it on
+      // must say so in its `changedFields`, which `discardDraft` relies on.
+      const [locked] = await this.lockArticle(tx, companyId, id);
+      if (!locked) throw new NotFoundException();
 
       // Never-published article ("Save draft" on create): the live row's
       // `visibleToClients` is the client gate and stays false until
@@ -827,7 +825,10 @@ export class ArticlesService {
         where: { id, companyId },
       });
 
-      const changedFields = this.computeChangedFields(existing, updated);
+      const changedFields = this.computeChangedFields(
+        { ...existing, visibleToClients: locked.visibleToClients },
+        updated,
+      );
 
       const existingDraft = await tx.articleVersion.findFirst({
         where: { articleId: id, companyId, isDraft: true },
@@ -1511,7 +1512,7 @@ export class ArticlesService {
           if (lastPublished) {
             await tx.article.updateMany({
               where: { id, companyId },
-              data: this.articleRowFromVersion(lastPublished, actor.id),
+              data: this.articleRowFromVersion(lastPublished, draft, actor.id),
             });
             // Uploads embedded only in the draft must follow it into
             // the bin; otherwise the photos gallery shows orphans
@@ -1756,6 +1757,10 @@ export class ArticlesService {
 
     const { updated, discardedVersion, removedUploadIds } =
       await this.prisma.$transaction(async (tx) => {
+        // Same lock as `update`: an autosave cannot land between reading the
+        // draft and reverting it.
+        const [locked] = await this.lockArticle(tx, companyId, id);
+        if (!locked) throw new NotFoundException();
         const draft = await tx.articleVersion.findFirst({
           where: { articleId: id, companyId, isDraft: true },
         });
@@ -1788,7 +1793,7 @@ export class ArticlesService {
 
         await tx.article.updateMany({
           where: { id, companyId },
-          data: this.articleRowFromVersion(lastPublished, actor.id),
+          data: this.articleRowFromVersion(lastPublished, draft, actor.id),
         });
         const removed = diffRemovedUploadIds(
           draft.content ?? draft.markdownSource ?? draft.htmlSource,
@@ -2239,6 +2244,19 @@ export class ArticlesService {
     };
   }
 
+  /** Row-lock the article; the tenant scope rides the WHERE (raw SQL skips the middleware). */
+  private lockArticle(
+    tx: Prisma.TransactionClient,
+    companyId: string,
+    id: string,
+  ): Promise<Array<{ id: string; visibleToClients: boolean }>> {
+    return tx.$queryRaw(Prisma.sql`
+      SELECT id, visible_to_clients AS "visibleToClients" FROM articles
+      WHERE id = ${id}::uuid AND company_id = ${companyId}::uuid
+      FOR UPDATE
+    `);
+  }
+
   /**
    * Diff two article rows, returning the names of the
    * `VERSIONED_FIELDS` that differ. JSON body equality is compared by
@@ -2423,14 +2441,20 @@ export class ArticlesService {
    */
   private articleRowFromVersion(
     v: ArticleVersion,
+    draft: ArticleVersion,
     updatedBy: string,
   ): Prisma.ArticleUncheckedUpdateManyInput {
+    // An autosave writes the client flag to the live row before anyone
+    // publishes it, and the last published version can predate a hide that
+    // wrote no version (migration 0104, un-archive). So a draft that touched
+    // the flag reverts to hidden, even if it only put back what was there.
+    const keepShown = v.visibleToClients && !draft.changedFields.includes('visibleToClients');
     return {
       title: v.title,
       slug: v.slug,
       folderId: v.folderId,
       // Only ever hides: a stored version must not show the article again.
-      ...(v.visibleToClients ? {} : { visibleToClients: false }),
+      ...(keepShown ? {} : { visibleToClients: false }),
       editorMode: v.editorMode,
       content:
         v.content == null

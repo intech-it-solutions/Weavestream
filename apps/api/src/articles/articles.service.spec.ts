@@ -509,9 +509,11 @@ function makeStubs(initial: {
     // reads the publish state. Match on the two bound values (id,
     // company_id) like the real query; no lock semantics are needed in
     // this single-threaded fake.
-    async $queryRaw(query: Prisma.Sql): Promise<Array<{ id: string }>> {
+    async $queryRaw(query: Prisma.Sql): Promise<Array<{ id: string; visibleToClients: boolean }>> {
       const [id, companyId] = query.values as string[];
-      return articles.some((a) => a.id === id && a.companyId === companyId) ? [{ id: id! }] : [];
+      return articles
+        .filter((a) => a.id === id && a.companyId === companyId)
+        .map((a) => ({ id: a.id, visibleToClients: a.visibleToClients }));
     },
     async $transaction<T>(fn: (tx: any) => Promise<T>): Promise<T> {
       return fn(prisma);
@@ -1814,6 +1816,85 @@ describe('ArticlesService', () => {
         });
         await svc.discardDraft(actor(), 'c-1', 'art-1', meta());
         expect(articles[0]!.visibleToClients).toBe(expected);
+      });
+
+      it('ticking, autosaving and discarding leaves a hidden article hidden, whatever was last published', async () => {
+        // Hidden by the reset of migration 0104; its old published version says shown.
+        const { svc, articles, versions } = mkSvc({
+          articles: [publishedRow({ visibleToClients: false })],
+          versions: [v1Row({ visibleToClients: true })],
+        });
+        await svc.update(actor(), 'c-1', 'art-1', { visibleToClients: true, draft: true } as never, meta());
+        expect(versions.find((v) => v.isDraft)!.changedFields).toContain('visibleToClients');
+        // A later autosave that only changes text keeps the mark.
+        await svc.update(actor(), 'c-1', 'art-1', { title: 'More', draft: true } as never, meta());
+        await svc.discardDraft(actor(), 'c-1', 'art-1', meta());
+        expect(articles[0]!.visibleToClients).toBe(false);
+        // A second draft that does not touch the flag cannot bring it back.
+        await svc.update(actor(), 'c-1', 'art-1', { title: 'Again', draft: true } as never, meta());
+        await svc.discardDraft(actor(), 'c-1', 'art-1', meta());
+        expect(articles[0]!.visibleToClients).toBe(false);
+      });
+
+      it('unticking and ticking again in one draft, then discarding, hides', async () => {
+        const { svc, articles } = mkSvc({
+          articles: [publishedRow({ visibleToClients: true })],
+          versions: [v1Row({ visibleToClients: true })],
+        });
+        await svc.update(actor(), 'c-1', 'art-1', { visibleToClients: false, draft: true } as never, meta());
+        await svc.update(actor(), 'c-1', 'art-1', { visibleToClients: true, draft: true } as never, meta());
+        await svc.discardDraft(actor(), 'c-1', 'art-1', meta());
+        expect(articles[0]!.visibleToClients).toBe(false);
+      });
+
+      it('discarding a text draft keeps what a person published as shown', async () => {
+        const { svc, articles } = mkSvc({
+          articles: [publishedRow({ visibleToClients: false })],
+          versions: [v1Row({ visibleToClients: false })],
+        });
+        await svc.update(actor(), 'c-1', 'art-1', { visibleToClients: true } as never, meta());
+        await svc.update(actor(), 'c-1', 'art-1', { title: 'Draft', draft: true } as never, meta());
+        await svc.discardDraft(actor(), 'c-1', 'art-1', meta());
+        expect(articles[0]).toMatchObject({ title: 'Original', visibleToClients: true });
+      });
+
+      it('archiving with a draft that ticked the flag reverts to hidden', async () => {
+        const { svc, articles } = mkSvc({
+          articles: [publishedRow({ visibleToClients: false })],
+          versions: [v1Row({ visibleToClients: true })],
+        });
+        await svc.update(actor(), 'c-1', 'art-1', { visibleToClients: true, draft: true } as never, meta());
+        await svc.archive(actor(), 'c-1', 'art-1', meta());
+        expect(articles[0]!.visibleToClients).toBe(false);
+      });
+
+      it('marks a tick against the row as it is under the lock, not an earlier read', async () => {
+        const { svc, prisma, articles, versions } = mkSvc({
+          articles: [publishedRow({ visibleToClients: true })],
+          versions: [v1Row({ visibleToClients: true })],
+        });
+        const realTx = prisma.$transaction.bind(prisma);
+        (prisma as { $transaction: typeof realTx }).$transaction = async (fn) => {
+          // Hidden after this autosave read the article, before its transaction.
+          articles[0] = { ...articles[0]!, visibleToClients: false };
+          return realTx(fn);
+        };
+        await svc.update(actor(), 'c-1', 'art-1', { visibleToClients: true, draft: true } as never, meta());
+        expect(versions.find((v) => v.isDraft)?.changedFields).toContain('visibleToClients');
+      });
+
+      it('discarding locks the article row, scoped to the company, before reading the draft', async () => {
+        const { svc, prisma } = mkSvc({
+          articles: [publishedRow()],
+          versions: [v1Row(), v1Row({ id: 'av-d', version: 2, isDraft: true })],
+        });
+        const lock = jest.spyOn(prisma, '$queryRaw');
+        const read = jest.spyOn(prisma.articleVersion, 'findFirst');
+        await svc.discardDraft(actor(), 'c-1', 'art-1', meta());
+        const sql = lock.mock.calls[0]![0] as Prisma.Sql;
+        expect(sql.sql).toMatch(/FOR UPDATE/);
+        expect(sql.values).toEqual(['art-1', 'c-1']);
+        expect(lock.mock.invocationCallOrder[0]!).toBeLessThan(read.mock.invocationCallOrder[0]!);
       });
 
       it('un-archiving brings an article back hidden and audits it', async () => {
