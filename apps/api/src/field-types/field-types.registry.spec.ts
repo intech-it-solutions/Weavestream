@@ -285,6 +285,24 @@ describe('FileStrategy', () => {
   });
 });
 
+describe('FileStrategy upload id case', () => {
+  const strat = new FieldTypesRegistry().get('FILE');
+  const upper = {
+    uploadId: 'ABCDEF00-0000-4000-8000-00000000000A',
+    filename: 'f.pdf',
+    mimeType: 'application/pdf',
+    sizeBytes: 1,
+  };
+
+  it('stores the id in lower case, whatever the caller sent', () => {
+    expect(strat.normalize([upper], {})).toEqual([{ ...upper, uploadId: upper.uploadId.toLowerCase() }]);
+  });
+
+  it('leaves entries of another shape for the schema to reject', () => {
+    expect(strat.normalize([1, null, 'x', { filename: 'f' }], {})).toEqual([1, null, 'x', { filename: 'f' }]);
+  });
+});
+
 describe('TagsStrategy', () => {
   const registry = new FieldTypesRegistry();
 

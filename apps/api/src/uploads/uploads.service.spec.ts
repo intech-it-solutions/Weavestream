@@ -825,9 +825,11 @@ describe('UploadsService.assertReadable (CLIENT_USER gate)', () => {
       assetField: {
         findFirst: jest.fn().mockResolvedValue(opts.assetField ?? null),
       },
-      // H3: asset uploads are checked against FILE field values; none here.
-      assetFieldValue: { findMany: jest.fn().mockResolvedValue([]) },
-      // H3: version-history lookup for panel attachments; nothing removed here.
+      // The asset an upload is linked to still exists.
+      asset: {
+        findMany: jest.fn(async (a: { where: { id: { in: string[] } } }) => a.where.id.in.map((id) => ({ id }))),
+      },
+      // H3: no FILE field value holds the upload, and history removed nothing.
       $queryRaw: jest.fn().mockResolvedValue([]),
     };
     const storage = {
@@ -1415,9 +1417,11 @@ describe('UploadsService.paginatedList CLIENT_USER filter', () => {
       article: { findMany: articleFindMany },
       password: { findMany: passwordFindMany },
       assetField: { findMany: assetFieldFindMany },
-      // H3: asset uploads are checked against FILE field values; none here.
-      assetFieldValue: { findMany: jest.fn().mockResolvedValue([]) },
-      // H3: version-history lookup for panel attachments; nothing removed here.
+      // The asset an upload is linked to still exists.
+      asset: {
+        findMany: jest.fn(async (a: { where: { id: { in: string[] } } }) => a.where.id.in.map((id) => ({ id }))),
+      },
+      // H3: no FILE field value holds the upload, and history removed nothing.
       $queryRaw: jest.fn().mockResolvedValue([]),
     };
     const service = new UploadsService(

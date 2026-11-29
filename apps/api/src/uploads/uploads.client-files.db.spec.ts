@@ -36,6 +36,12 @@ const U = {
   removedFromHidden: id('e006'),
   removedFromVisible: id('e007'),
   unlinkedOwn: id('e008'),
+  // Values and history that hold the id in upper case (saved before ids were
+  // lower-cased on write). The suffixes are letters so the case matters.
+  upperInHidden: id('eaa1'),
+  upperInVisible: id('eaa2'),
+  upperRemovedFromHidden: id('eaa3'),
+  mixedInHidden: id('eabc'),
 };
 
 function actor(role: 'OPERATOR' | 'CLIENT_USER'): AuthedUser {
@@ -144,14 +150,26 @@ describeIfDb('uploads: client access to files in hidden FILE fields (DB integrat
         row(U.panel),
         row(U.removedFromHidden),
         row(U.removedFromVisible),
+        row(U.upperInHidden),
+        row(U.upperInVisible),
+        row(U.upperRemovedFromHidden),
+        row(U.mixedInHidden),
         row(U.unlinkedOwn, { attachedToId: null, uploaderId: null }),
       ],
     });
     const entry = (uploadId: string) => ({ uploadId, filename: `${uploadId}.png` });
     await prisma.assetFieldValue.createMany({
       data: [
-        { companyId: COMPANY, assetId: ASSET, assetFieldId: FIELD_VISIBLE, value: [entry(U.inVisible), entry(U.inBoth)] },
-        { companyId: COMPANY, assetId: ASSET, assetFieldId: FIELD_HIDDEN, value: [entry(U.inHidden), entry(U.inBoth)] },
+        { companyId: COMPANY, assetId: ASSET, assetFieldId: FIELD_VISIBLE, value: [entry(U.inVisible), entry(U.inBoth), entry(U.upperInVisible.toUpperCase())] },
+        { companyId: COMPANY, assetId: ASSET, assetFieldId: FIELD_HIDDEN, value: [
+          entry(U.inHidden),
+          entry(U.inBoth),
+          entry(U.upperInHidden.toUpperCase()),
+          // Neither all upper nor all lower case.
+          entry(U.mixedInHidden.replace('eab', 'eAb').replace('3fc', '3Fc')),
+          7,
+          null,
+        ] },
         { companyId: COMPANY, assetId: ASSET, assetFieldId: FIELD_ARCHIVED, value: [entry(U.inArchived)] },
       ],
     });
@@ -166,6 +184,7 @@ describeIfDb('uploads: client access to files in hidden FILE fields (DB integrat
       { version: 5, fieldValues: 'not an object' },
       { version: 6, fieldValues: { [FIELD_HIDDEN]: 'a string', [FIELD_VISIBLE]: null, other: 42 } },
       { version: 7, fieldValues: { [FIELD_HIDDEN]: [1, 'x', null, [], { noUploadId: true }, { uploadId: 7 }] } },
+      { version: 8, fieldValues: { [FIELD_HIDDEN]: [entry(U.upperRemovedFromHidden.toUpperCase())] } },
     ];
     for (const v of versions) {
       await prisma.assetVersion.create({
@@ -224,9 +243,38 @@ describeIfDb('uploads: client access to files in hidden FILE fields (DB integrat
   it('filters a client photo listing the same way, and leaves staff the full list', async () => {
     const clientPage = await uploads.listPhotos(COMPANY, { actor: CLIENT, limit: 50 });
     expect(clientPage.items.map((i) => i.id).sort()).toEqual(
-      [U.inVisible, U.inBoth, U.panel, U.removedFromVisible].sort(),
+      [U.inVisible, U.inBoth, U.panel, U.removedFromVisible, U.upperInVisible].sort(),
     );
     const staffPage = await uploads.listPhotos(COMPANY, { actor: OPERATOR, limit: 50 });
     expect(staffPage.items).toHaveLength(Object.keys(U).length);
+  });
+
+  it('matches a stored id whatever its case, in values and in history', async () => {
+    expect(await readable(U.upperInHidden, CLIENT)).toBe(false);
+    expect(await readable(U.mixedInHidden, CLIENT)).toBe(false);
+    expect(await readable(U.upperRemovedFromHidden, CLIENT)).toBe(false);
+    expect(await readable(U.upperInVisible, CLIENT)).toBe(true);
+  });
+
+  it('keeps the files of an archived asset readable as before', async () => {
+    await prisma.asset.update({ where: { id: ASSET }, data: { archivedAt: new Date() } });
+    try {
+      expect(await readable(U.panel, CLIENT)).toBe(true);
+      expect(await readable(U.inVisible, CLIENT)).toBe(true);
+      expect(await readable(U.inHidden, CLIENT)).toBe(false);
+    } finally {
+      await prisma.asset.update({ where: { id: ASSET }, data: { archivedAt: null } });
+    }
+  });
+
+  // Last: it removes the asset. A purge cascades values and versions but
+  // leaves the uploads, so nothing is left to say which were hidden.
+  it('refuses a client every linked file once the asset is purged; staff keep them', async () => {
+    await prisma.asset.deleteMany({ where: { id: ASSET, companyId: COMPANY } });
+    for (const uploadId of Object.values(U)) {
+      expect(await readable(uploadId, CLIENT)).toBe(false);
+      expect(await readable(uploadId, OPERATOR)).toBe(true);
+    }
+    expect((await uploads.listPhotos(COMPANY, { actor: CLIENT, limit: 50 })).items).toEqual([]);
   });
 });

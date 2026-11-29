@@ -75,7 +75,17 @@ const U = {
   embeddedOnlyByOtherCompany: id('e016'),
   panelHeldHiddenOnlyInOtherCompany: id('e017'),
   embeddedInHtmlArticle: id('e018'),
+  // Linked to an asset that no longer exists, or lives in another company.
+  purgedAsset: id('e019'),
+  purgedAssetNamedElsewhere: id('e01a'),
+  assetInOtherCompany: id('e01b'),
+  // The stored value or version holds the id in upper case.
+  upperInHiddenField: id('eaa1'),
+  upperInVisibleField: id('eaa2'),
+  upperRemovedFromHidden: id('eaa3'),
 };
+/** Never created: stands for an asset that was purged. */
+const PURGED_ASSET = id('b0ff');
 /** A company 2 file; never in the client's scope, nor in a company 1 pinned search. */
 const OTHER_CO_UPLOAD = id('e0f0');
 const ALLOWED: string[] = [
@@ -88,6 +98,7 @@ const ALLOWED: string[] = [
   U.visibleAssetField,
   U.panelHeldHiddenOnlyInOtherCompany,
   U.embeddedInHtmlArticle,
+  U.upperInVisibleField,
 ];
 const ALL = Object.values(U);
 /** The operator is not on this password's own list, so staff do not see its files either. */
@@ -288,14 +299,20 @@ describeIfDb('search: client upload visibility (DB integration, M3)', () => {
         file(U.embeddedOnlyByOtherCompany, 'embedded only by other company', { attachedToType: 'article', attachedToId: null }),
         file(U.panelHeldHiddenOnlyInOtherCompany, 'panel, held only by other company value'),
         file(U.embeddedInHtmlArticle, 'embedded in html article', { attachedToType: 'article', attachedToId: null }),
+        file(U.purgedAsset, 'purged asset', { attachedToId: PURGED_ASSET }),
+        file(U.purgedAssetNamedElsewhere, 'purged asset, named by another', { attachedToId: PURGED_ASSET }),
+        file(U.assetInOtherCompany, 'asset in other company', { attachedToId: ASSET_OTHER_CO }),
+        file(U.upperInHiddenField, 'upper case in hidden field'),
+        file(U.upperInVisibleField, 'upper case in visible field'),
+        file(U.upperRemovedFromHidden, 'upper case removed from hidden field'),
         { ...file(OTHER_CO_UPLOAD, 'other company file', { attachedToId: null }), companyId: CO2 },
       ],
     });
     const entry = (uploadId: string) => ({ uploadId, filename: 'f.txt' });
     await prisma.assetFieldValue.createMany({
       data: [
-        { companyId: CO, assetId: ASSET, assetFieldId: F_VISIBLE, value: [entry(U.inVisibleField)] },
-        { companyId: CO, assetId: ASSET, assetFieldId: F_HIDDEN, value: [entry(U.inHiddenField)] },
+        { companyId: CO, assetId: ASSET, assetFieldId: F_VISIBLE, value: [entry(U.inVisibleField), entry(U.purgedAssetNamedElsewhere), entry(U.upperInVisibleField.toUpperCase())] },
+        { companyId: CO, assetId: ASSET, assetFieldId: F_HIDDEN, value: [entry(U.inHiddenField), entry(U.upperInHiddenField.toUpperCase())] },
         // Company 2 value naming a company 1 upload: must not count for it.
         { companyId: CO2, assetId: ASSET_OTHER_CO, assetFieldId: F_HIDDEN, value: [entry(U.panelHeldHiddenOnlyInOtherCompany)] },
       ],
@@ -303,7 +320,7 @@ describeIfDb('search: client upload visibility (DB integration, M3)', () => {
     // History: one version once held a file in the hidden field, one has
     // JSON of the wrong shape (must be stepped over, not fail the query).
     await prisma.assetVersion.create({
-      data: { assetId: ASSET, companyId: CO, version: 1, name: 'Spec asset', fieldValues: { [F_HIDDEN]: [entry(U.removedFromHidden)] } },
+      data: { assetId: ASSET, companyId: CO, version: 1, name: 'Spec asset', fieldValues: { [F_HIDDEN]: [entry(U.removedFromHidden), entry(U.upperRemovedFromHidden.toUpperCase())] } },
     });
     await prisma.assetVersion.create({
       data: { assetId: ASSET, companyId: CO, version: 4, name: 'Spec asset', fieldValues: { [F_ARCHIVED]: [entry(U.removedFromArchivedField)] } },
@@ -402,6 +419,20 @@ describeIfDb('search: client upload visibility (DB integration, M3)', () => {
 
   it('an image in an HTML-mode article (upper-case id in the URL) keeps its file readable', async () => {
     expect(await ids(CLIENT)).toContain(U.embeddedInHtmlArticle);
+  });
+
+  it('a file linked to a purged asset, or to one in another company, is hidden', async () => {
+    const got = await ids(CLIENT);
+    for (const hidden of [U.purgedAsset, U.purgedAssetNamedElsewhere, U.assetInOtherCompany]) {
+      expect(got).not.toContain(hidden);
+    }
+  });
+
+  it('a stored upload id matches whatever its case', async () => {
+    const got = await ids(CLIENT);
+    expect(got).toContain(U.upperInVisibleField);
+    expect(got).not.toContain(U.upperInHiddenField);
+    expect(got).not.toContain(U.upperRemovedFromHidden);
   });
 
   // The uploads trigger deletes the index row of a soft-deleted upload, so

@@ -51,6 +51,7 @@ import { mimesAreCompatible } from './mime-compat.js';
 import { startsWithTextBom } from './text-bom.js';
 import { sanitizeUploadFilename } from './filename-sanitize.js';
 import { canReadPassword } from '../passwords/password-access-policy.js';
+import { jsonArraySql } from './client-upload-visibility.js';
 import { pendingKey, bodyKey } from './upload-session-keys.js';
 import { Semaphore } from '../common/semaphore.js';
 
@@ -1893,9 +1894,10 @@ export class UploadsService {
       where: { id: { in: ids }, companyId, deletedAt: null },
       select: { id: true, thumbnailKey: true },
     });
+    // Values saved before ids were lower-cased on write may hold upper case.
     const byId = new Map(rows.map((r) => [r.id, r]));
     return entries.map((entry) => {
-      const row = byId.get(entry.uploadId);
+      const row = byId.get(entry.uploadId?.toLowerCase());
       if (!row) return { ...entry, thumbnailUrl: null, downloadUrl: null };
       return {
         ...entry,
@@ -2006,9 +2008,13 @@ export class UploadsService {
 
   /**
    * The subset of `uploads` (all `asset` uploads) a CLIENT_USER may read:
-   * see `clientMayReadAssetUpload`. Two batched lookups at most for the
-   * whole set: current FILE field values, then version history for the
-   * panel-attachment candidates.
+   * see `clientMayReadAssetUpload`. Three batched lookups at most for the
+   * whole set: which linked assets still exist, current FILE field values,
+   * then version history for the panel-attachment candidates.
+   *
+   * A purge drops the asset's field values and versions but leaves its
+   * uploads, so without the parent nothing says whether a file sat in a
+   * hidden field: such an upload is refused. Archived assets still exist.
    */
   private async clientReadableAssetUploads(
     companyId: string,
@@ -2017,13 +2023,26 @@ export class UploadsService {
   ): Promise<Set<string>> {
     const readable = new Set<string>();
     if (uploads.length === 0) return readable;
+    const parentIds = Array.from(
+      new Set(uploads.map((u) => u.attachedToId).filter((id): id is string => id !== null)),
+    );
+    const parents = parentIds.length
+      ? await this.prisma.asset.findMany({
+          where: { id: { in: parentIds }, companyId },
+          select: { id: true },
+        })
+      : [];
+    const liveParents = new Set(parents.map((p) => p.id));
+    const candidates = uploads.filter((u) => u.attachedToId === null || liveParents.has(u.attachedToId));
+    if (candidates.length === 0) return readable;
+
     const refs = await this.fileFieldReferences(
       companyId,
-      uploads.map((u) => u.id),
+      candidates.map((u) => u.id),
     );
-    const panel = uploads.filter((u) => !refs.has(u.id) && u.attachedToId);
+    const panel = candidates.filter((u) => !refs.has(u.id) && u.attachedToId);
     const removedFromHidden = await this.removedFromHiddenFields(companyId, panel);
-    for (const u of uploads) {
+    for (const u of candidates) {
       if (clientMayReadAssetUpload(u, refs.get(u.id), removedFromHidden.has(u.id), actor)) {
         readable.add(u.id);
       }
@@ -2041,8 +2060,11 @@ export class UploadsService {
    *
    * Limits: a version row an operator redacted, or one pruned past the
    * history cap, no longer names the file.
+   *
+   * Also used by an asset copy, which must not turn such a file into a plain
+   * attachment of the copy (the copy has no history to hide it by).
    */
-  private async removedFromHiddenFields(
+  async removedFromHiddenFields(
     companyId: string,
     uploads: Array<{ id: string; attachedToId: string | null }>,
   ): Promise<Set<string>> {
@@ -2053,22 +2075,20 @@ export class UploadsService {
       new Set(uploads.map((u) => u.attachedToId).filter((id): id is string => id !== null)),
     );
     const rows = await this.prisma.$queryRaw<Array<{ uploadId: string }>>`
-      SELECT DISTINCT (e.elem ->> 'uploadId') AS "uploadId"
+      SELECT DISTINCT lower(e.elem ->> 'uploadId') AS "uploadId"
       FROM asset_versions v
       CROSS JOIN LATERAL jsonb_each(
         CASE WHEN jsonb_typeof(v.field_values) = 'object' THEN v.field_values ELSE '{}'::jsonb END
       ) AS k(field_id, field_value)
-      CROSS JOIN LATERAL jsonb_array_elements(
-        CASE WHEN jsonb_typeof(k.field_value) = 'array' THEN k.field_value ELSE '[]'::jsonb END
-      ) AS e(elem)
+      CROSS JOIN LATERAL ${jsonArraySql(Prisma.sql`k.field_value`)} AS e(elem)
       LEFT JOIN asset_fields af ON af.id::text = k.field_id
       WHERE v.company_id = ${companyId}::uuid
         AND v.asset_id = ANY(${assetIds}::uuid[])
         AND jsonb_typeof(e.elem) = 'object'
-        AND (e.elem ->> 'uploadId') = ANY(${uploadIds}::text[])
+        AND lower(e.elem ->> 'uploadId') = ANY(${uploadIds}::text[])
         AND (af.id IS NULL OR af.visible_to_clients = FALSE OR af.archived_at IS NOT NULL)
     `;
-    for (const row of rows) hidden.add(row.uploadId);
+    for (const row of rows) hidden.add(row.uploadId.toLowerCase());
     return hidden;
   }
 
@@ -2077,7 +2097,12 @@ export class UploadsService {
    * field is visible to clients. An asset upload row records only the
    * asset id, so the field's hidden flag is found here, from the
    * `asset_field_values` JSON (`[{ uploadId, ... }]`). One query for the
-   * whole batch, scoped to the company; ids are bound values.
+   * whole batch, scoped to the company; ids are bound values. The stored id
+   * is compared in lower case: older rows hold it as it was typed.
+   *
+   * The referencing asset need not be the one the upload is attached to:
+   * only staff can write such a value (client memberships are read-only),
+   * so naming a file in a visible field is a decision to show it.
    *
    * Archived assets are not treated specially: the asset read path serves
    * archived assets to client users too (portal shows them tagged), so only
@@ -2089,30 +2114,18 @@ export class UploadsService {
   ): Promise<Map<string, FileFieldReference>> {
     const refs = new Map<string, FileFieldReference>();
     if (uploadIds.length === 0) return refs;
-    const wanted = new Set(uploadIds);
-    const rows = await this.prisma.assetFieldValue.findMany({
-      where: {
-        companyId,
-        assetField: { fieldType: 'FILE' },
-        OR: uploadIds.map((uploadId) => ({
-          value: { array_contains: [{ uploadId }] },
-        })),
-      },
-      select: {
-        value: true,
-        assetField: { select: { visibleToClients: true, archivedAt: true } },
-      },
-    });
-    for (const row of rows) {
-      if (!Array.isArray(row.value)) continue;
-      const fieldVisible = row.assetField.visibleToClients && row.assetField.archivedAt === null;
-      for (const entry of row.value as unknown[]) {
-        const uploadId = (entry as { uploadId?: unknown } | null)?.uploadId;
-        if (typeof uploadId !== 'string' || !wanted.has(uploadId)) continue;
-        const prev = refs.get(uploadId);
-        refs.set(uploadId, { visible: (prev?.visible ?? false) || fieldVisible });
-      }
-    }
+    const rows = await this.prisma.$queryRaw<Array<{ uploadId: string; visible: boolean }>>`
+      SELECT lower(e.elem ->> 'uploadId') AS "uploadId",
+             bool_or(f.visible_to_clients AND f.archived_at IS NULL) AS "visible"
+      FROM asset_field_values afv
+      JOIN asset_fields f ON f.id = afv.asset_field_id AND f.field_type = 'FILE'
+      CROSS JOIN LATERAL ${jsonArraySql(Prisma.sql`afv.value`)} AS e(elem)
+      WHERE afv.company_id = ${companyId}::uuid
+        AND jsonb_typeof(e.elem) = 'object'
+        AND lower(e.elem ->> 'uploadId') = ANY(${uploadIds}::text[])
+      GROUP BY 1
+    `;
+    for (const row of rows) refs.set(row.uploadId, { visible: row.visible });
     return refs;
   }
 
@@ -2284,6 +2297,7 @@ interface FileFieldReference {
 
 /**
  * CLIENT_USER read rule for an `asset` upload.
+ *   (an upload linked to an asset that no longer exists never gets here)
  *   - held by a FILE field: readable only if at least one such field is
  *     visible to clients and not archived;
  *   - not held by any field and linked to an asset: a panel attachment,

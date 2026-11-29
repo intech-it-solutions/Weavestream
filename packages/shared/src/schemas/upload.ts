@@ -46,7 +46,8 @@ export type AttachUploadInput = z.infer<typeof attachUploadSchema>;
 
 /** Shape a FILE field value carries inside AssetFieldValue.value. */
 export const fileFieldEntrySchema = z.object({
-  uploadId: z.guid(),
+  // Lower case, like the `uploads.id` it names: lookups compare the text.
+  uploadId: z.guid().toLowerCase(),
   filename: z.string().min(1).max(255),
   mimeType: z.string().min(1).max(200),
   sizeBytes: z.number().int().min(1),

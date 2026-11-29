@@ -36,8 +36,15 @@ export class FileStrategy implements FieldTypeStrategy {
   normalize(input: unknown): Prisma.InputJsonValue {
     if (input === null || input === undefined)
       return [] as unknown as Prisma.InputJsonValue;
-    if (Array.isArray(input)) return input as unknown as Prisma.InputJsonValue;
-    return [] as unknown as Prisma.InputJsonValue;
+    if (!Array.isArray(input)) return [] as unknown as Prisma.InputJsonValue;
+    // The upload id is stored in lower case, like the `uploads.id` it names,
+    // so every lookup by id finds it.
+    return input.map((entry: unknown) => {
+      const uploadId = (entry as { uploadId?: unknown } | null)?.uploadId;
+      return typeof uploadId === 'string'
+        ? { ...(entry as object), uploadId: uploadId.toLowerCase() }
+        : entry;
+    }) as unknown as Prisma.InputJsonValue;
   }
 
   toPlaintext(value: unknown): string {
