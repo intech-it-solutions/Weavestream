@@ -449,7 +449,8 @@ describe('IntegrationProvenanceService', () => {
     if (targetKind === 'asset') {
       expect(tx.searchIndex.updateMany).toHaveBeenCalledWith({
         where: {
-          entityType: 'Asset', entityId: { in: [targetId] },
+          // Search rows are written as 'asset'; 'Asset' matches none of them.
+          entityType: 'asset', entityId: { in: [targetId] },
           companyId: ids.company, archivedAt: null,
         },
         data: { archivedAt: staleAt },

@@ -861,7 +861,7 @@ async function archiveTargetGroup(
     if (kind === 'asset' && batchArchived > 0) {
       await tx.searchIndex.updateMany({
         where: {
-          entityType: 'Asset',
+          entityType: 'asset',
           entityId: { in: batch },
           companyId: input.companyId,
           archivedAt: null,
