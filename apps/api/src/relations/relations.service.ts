@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
+import { clientOnly, clientRecordWhere, isClientReader } from '../client-visibility/client-visibility.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { AuditLogService } from '../audit/audit.service.js';
 import { hasEligibleNativeBinding } from '../integrations/reconstruction/native-binding-ownership.js';
@@ -560,6 +561,17 @@ export class RelationsService implements RelationPort {
         select: { id: true },
       });
       if (!source) throw new NotFoundException();
+    } else if (isClientReader(input.actor.role)) {
+      // The links of an asset or article a client is not shown are hidden too.
+      const shown = {
+        where: { id: input.entityId, companyId: input.companyId, ...clientRecordWhere() },
+        select: { id: true },
+      };
+      const source =
+        input.entityType === 'asset'
+          ? await this.prisma.asset.findFirst(shown)
+          : await this.prisma.article.findFirst(shown);
+      if (!source) throw new NotFoundException();
     }
 
     const entityTypeDb = RELATION_ENTITY_TYPE[input.entityType];
@@ -605,6 +617,7 @@ export class RelationsService implements RelationPort {
               companyId: input.companyId,
               id: { in: assetIds },
               archivedAt: null,
+              ...clientOnly(input.actor.role),
             },
             include: { assetLayout: true },
           })
@@ -615,7 +628,7 @@ export class RelationsService implements RelationPort {
               companyId: input.companyId,
               id: { in: articleIds },
               archivedAt: null,
-              ...(input.actor.role === 'CLIENT_USER' ? { visibleToClients: true } : {}),
+              ...clientOnly(input.actor.role),
             },
           })
         : [],
@@ -626,7 +639,7 @@ export class RelationsService implements RelationPort {
               id: { in: passwordIds },
               archivedAt: null,
               // Entries the actor cannot open never load, so the link can't
-              // even be enumerated. Client users: `visibleToClients` only.
+              // even be enumerated. Client users: shown entries only.
               ...passwordReadWhereFor(input.actor),
             },
             select: {
@@ -733,9 +746,8 @@ export class RelationsService implements RelationPort {
     // distinct/take-50 cap applies to what the actor may see.
     //
     // Passwords: the password-access predicate, for every role but super
-    // admin. Client readers also lose archived passwords, archived assets
-    // and articles that are archived or hidden from clients, which is the
-    // exact predicate `listRelated` applies to a counterpart. Staff keep
+    // admin. Client readers also lose every asset and article that is not
+    // shown to them, which is the exact predicate `listRelated` applies to a counterpart. Staff keep
     // seeing links to assets and articles as before.
     const exclusion = await this.hiddenEndpointExclusion(companyId, actor);
 
@@ -759,7 +771,7 @@ export class RelationsService implements RelationPort {
     actor: PasswordAccessActor,
   ): Promise<Prisma.RelationWhereInput> {
     if (actor.role === 'SUPER_ADMIN') return {};
-    const isClient = actor.role === 'CLIENT_USER';
+    const isClient = isClientReader(actor.role);
     let budget = HIDDEN_ENDPOINT_ID_BUDGET;
     const clauses: Prisma.RelationWhereInput[] = [];
     const exclude = (type: string, ids: string[]): void => {
@@ -784,9 +796,7 @@ export class RelationsService implements RelationPort {
     const passwords = await this.prisma.password.findMany({
       where: {
         companyId,
-        NOT: isClient
-          ? { archivedAt: null, ...passwordReadWhereFor(actor) }
-          : passwordReadWhereFor(actor),
+        NOT: passwordReadWhereFor(actor),
       },
       select: { id: true },
       take: take(),
@@ -795,13 +805,13 @@ export class RelationsService implements RelationPort {
 
     if (isClient) {
       const assets = await this.prisma.asset.findMany({
-        where: { companyId, archivedAt: { not: null } },
+        where: { companyId, NOT: clientRecordWhere() },
         select: { id: true },
         take: take(),
       });
       exclude('Asset', assets.map((row) => row.id));
       const articles = await this.prisma.article.findMany({
-        where: { companyId, NOT: { archivedAt: null, visibleToClients: true } },
+        where: { companyId, NOT: clientRecordWhere() },
         select: { id: true },
         take: take(),
       });
@@ -917,6 +927,7 @@ export class RelationsService implements RelationPort {
                 id: endpoint.id,
                 companyId: args.companyId,
                 archivedAt: null,
+                ...(actor ? clientOnly(actor.role) : {}),
               },
               select: { id: true },
             })
@@ -926,6 +937,7 @@ export class RelationsService implements RelationPort {
                   id: endpoint.id,
                   companyId: args.companyId,
                   archivedAt: null,
+                  ...(actor ? clientOnly(actor.role) : {}),
                 },
                 select: { id: true },
               })

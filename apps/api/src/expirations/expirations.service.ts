@@ -10,6 +10,7 @@ import {
   expirationRowIdentity,
   parseExpiryInstant,
 } from '@weavestream/shared';
+import { clientFieldOnly, clientOnly, isClientReader } from '../client-visibility/client-visibility.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { ExpirationDismissalsService } from './expiration-dismissals.service.js';
 import type { AuthedUser } from '../common/current-user.decorator.js';
@@ -89,9 +90,9 @@ export class ExpirationsService {
           dismissal: {
             id: d.id,
             // The note and who dismissed it are MSP-internal.
-            note: options.actor.role === 'CLIENT_USER' ? null : d.note,
+            note: isClientReader(options.actor.role) ? null : d.note,
             dismissedAt: d.createdAt.toISOString(),
-            dismissedBy: options.actor.role === 'CLIENT_USER' ? null : d.dismissedBy,
+            dismissedBy: isClientReader(options.actor.role) ? null : d.dismissedBy,
           },
         });
       }
@@ -121,6 +122,7 @@ export class ExpirationsService {
         archivedAt: null,
         fieldType: { in: ['DATE', 'DATETIME'] },
         options: { path: ['isExpiry'], equals: true },
+        ...clientFieldOnly(options.actor.role),
       },
       select: {
         id: true,
@@ -168,7 +170,7 @@ export class ExpirationsService {
       where: {
         assetFieldId: { in: Array.from(byId.keys()) },
         ...(options.companyId ? { companyId: options.companyId } : {}),
-        asset: { archivedAt: null },
+        asset: { archivedAt: null, ...clientOnly(options.actor.role) },
       },
       include: {
         asset: {
@@ -258,9 +260,7 @@ export class ExpirationsService {
         latestStatus: { in: ['EXPIRING', 'EXPIRED', 'FAIL'] },
         ...(options.companyId ? { companyId: options.companyId } : {}),
         // CLIENT_USER must never see MSP-internal domains.
-        ...(options.actor.role === 'CLIENT_USER'
-          ? { visibleToClients: true }
-          : {}),
+        ...clientOnly(options.actor.role),
       },
       select: {
         id: true,
@@ -337,9 +337,7 @@ export class ExpirationsService {
         archivedAt: null,
         ...(options.companyId ? { companyId: options.companyId } : {}),
         // CLIENT_USER must never see internal-only credentials.
-        ...(options.actor.role === 'CLIENT_USER'
-          ? { visibleToClients: true }
-          : {}),
+        ...clientOnly(options.actor.role),
         // Either there's a hard expiry hitting the warn window, or
         // rotation is even *eligible* (has a reminder cadence + a
         // last-rotation timestamp). The rotation-due math runs in

@@ -30,6 +30,8 @@ interface AssetRow {
   companyId: string;
   name: string;
   archivedAt: Date | null;
+  /** Absent = shown to clients. */
+  visibleToClients?: boolean;
   assetLayout: { name: string; icon: string | null; color: string | null } | null;
 }
 
@@ -179,8 +181,9 @@ function makePrisma(fixtures: {
           const ids = (w['id'] as { in: string[] } | undefined)?.in;
           if (ids && !ids.includes(a.id)) return false;
           if (w['archivedAt'] === null && a.archivedAt !== null) return false;
-          const arch = w['archivedAt'] as { not?: null } | null | undefined;
-          if (arch && typeof arch === 'object' && arch.not === null && a.archivedAt === null) return false;
+          if (w['visibleToClients'] === true && a.visibleToClients === false) return false;
+          const not = w['NOT'] as { archivedAt?: null; visibleToClients?: boolean } | undefined;
+          if (not && a.archivedAt === null && a.visibleToClients !== false) return false;
           return true;
         });
       },
@@ -815,12 +818,14 @@ describe('RelationsService.listRelationTypes: links to assets and articles a cli
         // Used on a hidden link and on a visible one: stays.
         relation({ id: 'r6', companyId: 'c-1', sourceType: 'Asset', sourceId: 'a-live', targetType: 'Article', targetId: 'art-hidden', relationType: 'on_both' }),
         relation({ id: 'r7', companyId: 'c-1', sourceType: 'Asset', sourceId: 'a-live', targetType: 'Asset', targetId: 'a-live-2', relationType: 'on_both' }),
+        relation({ id: 'r8', companyId: 'c-1', sourceType: 'Asset', sourceId: 'a-live', targetType: 'Asset', targetId: 'a-hidden', relationType: 'ONLY-ON-HIDDEN-ASSET' }),
         // Another company's hidden record never matters here.
       ],
       assets: [
         asset({ id: 'a-live', companyId: 'c-1', name: 'L' }),
         asset({ id: 'a-live-2', companyId: 'c-1', name: 'L2' }),
         asset({ id: 'a-archived', companyId: 'c-1', name: 'A', archivedAt: ARCHIVED }),
+        asset({ id: 'a-hidden', companyId: 'c-1', name: 'H', visibleToClients: false }),
       ],
       articles: [
         article({ id: 'art-visible', companyId: 'c-1', title: 'V' }),
@@ -842,7 +847,7 @@ describe('RelationsService.listRelationTypes: links to assets and articles a cli
     const svc = new RelationsService(prisma as never);
     const labels = await svc.listRelationTypes('c-1', undefined, actor('OPERATOR'));
     expect([...labels].sort()).toEqual(
-      ['ONLY-ON-ARCHIVED-ARTICLE', 'ONLY-ON-ARCHIVED-ASSET', 'ONLY-ON-HIDDEN-ARTICLE', 'on_both', 'on_visible_article', 'on_visible_assets'].sort(),
+      ['ONLY-ON-ARCHIVED-ARTICLE', 'ONLY-ON-ARCHIVED-ASSET', 'ONLY-ON-HIDDEN-ARTICLE', 'ONLY-ON-HIDDEN-ASSET', 'on_both', 'on_visible_article', 'on_visible_assets'].sort(),
     );
     expect(assetSpy).not.toHaveBeenCalled();
     expect(articleSpy).not.toHaveBeenCalled();

@@ -1,6 +1,7 @@
 import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import type { StarredItem } from '@weavestream/shared';
 import { requireTenantContext } from '@weavestream/shared/server';
+import { clientOnly } from '../client-visibility/client-visibility.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { AuditLogService } from '../audit/audit.service.js';
 import { allowedCompanyIds } from '../rbac/permission.service.js';
@@ -121,7 +122,7 @@ export class StarsService {
         },
       }),
       this.prisma.starredAsset.findMany({
-        where: { userId: actor.id },
+        where: { userId: actor.id, asset: clientOnly(actor.role) },
         orderBy: { createdAt: 'desc' },
         select: {
           createdAt: true,
@@ -137,7 +138,7 @@ export class StarsService {
         },
       }),
       this.prisma.starredArticle.findMany({
-        where: { userId: actor.id },
+        where: { userId: actor.id, article: clientOnly(actor.role) },
         orderBy: { createdAt: 'desc' },
         select: {
           createdAt: true,
@@ -461,10 +462,16 @@ export class StarsService {
         });
         break;
       case 'asset':
-        row = await this.prisma.asset.findFirst({ where, select });
+        row = await this.prisma.asset.findFirst({
+          where: { ...where, ...clientOnly(actor.role) },
+          select,
+        });
         break;
       case 'article':
-        row = await this.prisma.article.findFirst({ where, select });
+        row = await this.prisma.article.findFirst({
+          where: { ...where, ...clientOnly(actor.role) },
+          select,
+        });
         break;
     }
     if (!row) throw new NotFoundException();

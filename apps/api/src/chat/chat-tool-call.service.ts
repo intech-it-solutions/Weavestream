@@ -29,6 +29,7 @@ import {
   tiptapDocToMarkdown,
   updateArticleToolInputSchema,
 } from '@weavestream/shared';
+import { clientOnly } from '../client-visibility/client-visibility.js';
 import { ArticlesService, StaleArticleError } from '../articles/articles.service.js';
 import { PermissionService } from '../rbac/permission.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
@@ -834,15 +835,15 @@ class ArticlePatchApplyError extends Error {
 /**
  * Row-level visibility predicate for article reads, mirroring the
  * restriction `ArticlesService.getById` / `getBySlug` apply: a
- * CLIENT_USER never sees a `visibleToClients: false` article, no matter
+ * client never sees an article that is not shown to clients, no matter
  * what the company-scoped `article.read` / `article.write` decision
  * says (both are grantable to a CLIENT_USER with an active membership).
  * Spread into a WHERE clause — the point is that the database applies
  * it, so an unreadable row is never returned to be filtered later.
  * Never a substitute for the permission check.
  */
-function articleVisibilityWhere(actor: AuthedUser): { visibleToClients?: true } {
-  return actor.role === 'CLIENT_USER' ? { visibleToClients: true } : {};
+function articleVisibilityWhere(actor: AuthedUser): ReturnType<typeof clientOnly> {
+  return clientOnly(actor.role);
 }
 
 /**

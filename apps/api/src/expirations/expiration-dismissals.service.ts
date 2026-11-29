@@ -10,6 +10,7 @@ import {
   parseExpiryInstant,
   type DismissExpirationInput,
 } from '@weavestream/shared';
+import { clientFieldOnly, clientOnly } from '../client-visibility/client-visibility.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { AuditLogService } from '../audit/audit.service.js';
 import { AUDIT_ACTIONS } from '../audit/audit-actions.js';
@@ -175,7 +176,7 @@ export class ExpirationDismissalsService {
         where: {
           id: input.entityId,
           companyId,
-          ...(actor.role === 'CLIENT_USER' ? { visibleToClients: true } : {}),
+          ...clientOnly(actor.role),
         },
         select: { whoisExpiresAt: true, tlsExpiresAt: true },
       });
@@ -186,7 +187,7 @@ export class ExpirationDismissalsService {
       if (!PASSWORD_SOURCES.has(input.source))
         throw new BadRequestException('Unknown password source.');
       const p = await this.prisma.password.findFirst({
-        where: { id: input.entityId, companyId },
+        where: { id: input.entityId, companyId, ...clientOnly(actor.role) },
         select: {
           companyId: true,
           visibleToClients: true,
@@ -205,7 +206,7 @@ export class ExpirationDismissalsService {
     // asset-field: the asset is in the company and the field belongs to its layout.
     if (!UUID_RE.test(input.source)) throw new NotFoundException();
     const a = await this.prisma.asset.findFirst({
-      where: { id: input.entityId, companyId },
+      where: { id: input.entityId, companyId, ...clientOnly(actor.role) },
       select: { id: true, assetLayoutId: true },
     });
     if (!a) throw new NotFoundException();
@@ -214,7 +215,7 @@ export class ExpirationDismissalsService {
         id: input.source,
         assetLayoutId: a.assetLayoutId,
         // Same rule as asset writes: clients never touch MSP-internal fields.
-        ...(actor.role === 'CLIENT_USER' ? { visibleToClients: true } : {}),
+        ...clientFieldOnly(actor.role),
       },
       select: { id: true },
     });

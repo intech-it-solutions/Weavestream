@@ -141,8 +141,9 @@ describe('GetRelatedItemsAiTool', () => {
       where: {
         id: SOURCE_ID,
         companyId: 'c-1',
-        archivedAt: null,
         visibleToClients: true,
+        archivedAt: null,
+        company: { portalEnabled: true, archivedAt: null },
       },
       select: { id: true, title: true },
     });

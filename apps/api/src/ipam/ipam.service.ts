@@ -20,6 +20,7 @@ import {
 } from '@weavestream/shared';
 import type { IntegrationTargetProvenance } from '@weavestream/shared';
 import { readTargetProvenance } from '../integrations/reconstruction/integration-provenance.service.js';
+import { clientRecordSql, isClientReader } from '../client-visibility/client-visibility.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { AuditLogService } from '../audit/audit.service.js';
 import {
@@ -172,7 +173,7 @@ export class IpamService {
     companyId: string,
     id: string,
   ): Promise<SubnetDetail> {
-    const isClient = actor.role === 'CLIENT_USER';
+    const isClient = isClientReader(actor.role);
     const subnet = stripStaffIds(
       await this.getSubnetById(actor, companyId, id),
       isClient,
@@ -225,8 +226,8 @@ export class IpamService {
 
   /**
    * Assets holding an IP inside `cidr`. `clientVisibleOnly` is for client
-   * portal reads: an IP_ADDRESS field hidden from clients, or archived, must
-   * not show up as an occupant, in the list, in utilization or in conflicts.
+   * portal reads: an asset that is not shown, or an IP_ADDRESS field hidden
+   * from clients or archived, must not show up as an occupant, in the list, in utilization or in conflicts.
    * Internal callers leave it off and see everything.
    */
   async listOccupants(
@@ -236,7 +237,8 @@ export class IpamService {
   ): Promise<SubnetOccupant[]> {
     const clientFilter = options.clientVisibleOnly
       ? Prisma.sql`AND af.visible_to_clients = TRUE
-          AND af.archived_at IS NULL`
+          AND af.archived_at IS NULL
+          AND ${clientRecordSql('a')}`
       : Prisma.empty;
     // We deliberately avoid `::inet` casts on user-supplied data: a single
     // malformed value (e.g. an asset whose IP_ADDRESS field somehow holds
@@ -335,7 +337,7 @@ export class IpamService {
     const results = await Promise.all(
       subnets.map(async (subnet) => {
         const occupants = await this.listOccupants(companyId, subnet.cidr, {
-          clientVisibleOnly: actor.role === 'CLIENT_USER',
+          clientVisibleOnly: isClientReader(actor.role),
         });
         const occupantIps = occupants.map((o) => o.ip);
         const resCount = resBySubnet.get(subnet.id) ?? 0;
@@ -364,7 +366,7 @@ export class IpamService {
         }
 
         return {
-          ...stripStaffIds(subnet, actor.role === 'CLIENT_USER'),
+          ...stripStaffIds(subnet, isClientReader(actor.role)),
           utilization,
           conflictCount,
         };

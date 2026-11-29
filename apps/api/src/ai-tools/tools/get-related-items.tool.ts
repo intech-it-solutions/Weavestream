@@ -7,6 +7,7 @@ import type {
 import { RelationsService } from '../../relations/relations.service.js';
 import type { RelationEndpointKind } from '../../relations/relations.service.js';
 import { PermissionService } from '../../rbac/permission.service.js';
+import { clientOnly, isClientReader } from '../../client-visibility/client-visibility.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { passwordReadWhereFor } from '../../passwords/password-access-policy.js';
 import { entityHrefFor } from '../../search/entity-href.js';
@@ -130,13 +131,10 @@ export class GetRelatedItemsAiTool implements AiReadTool {
     id: string,
     companyId: string,
   ): Promise<string> {
-    const isClient = ctx.actor.role === 'CLIENT_USER';
     switch (kind) {
       case 'asset': {
-        // Assets carry no client-visibility flag — archived is the only
-        // per-row read gate beyond company scope.
         const found = await this.prisma.asset.findFirst({
-          where: { id, companyId, archivedAt: null },
+          where: { id, companyId, archivedAt: null, ...clientOnly(ctx.actor.role) },
           select: { id: true, name: true },
         });
         if (!found) throw new NotFoundException();
@@ -148,7 +146,7 @@ export class GetRelatedItemsAiTool implements AiReadTool {
             id,
             companyId,
             archivedAt: null,
-            ...(isClient ? { visibleToClients: true } : {}),
+            ...clientOnly(ctx.actor.role),
           },
           select: { id: true, title: true },
         });
@@ -187,7 +185,7 @@ export class GetRelatedItemsAiTool implements AiReadTool {
       relationType: string;
     }>,
   ): Promise<AiRelatedItem[]> {
-    const isClient = ctx.actor.role === 'CLIENT_USER';
+    const isClient = isClientReader(ctx.actor.role);
     const company = await this.prisma.company.findFirst({
       where: { id: companyId },
       select: { slug: true },
