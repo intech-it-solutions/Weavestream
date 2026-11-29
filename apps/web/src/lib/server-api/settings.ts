@@ -82,9 +82,11 @@ const DEFAULT_SETTINGS: Settings = {
 // in `serverApiFetch` (~5s) makes a real "down backend" reaching this
 // branch exceedingly rare in practice.
 export const getSettings = cache(async (): Promise<Settings> => {
-  const res = await serverApiFetch<Settings>('/settings');
+  // Client users are sent only the workspace name and terms, so the defaults
+  // (every switch off) fill the rest.
+  const res = await serverApiFetch<Partial<Settings>>('/settings');
   if (!res.ok || !res.data) return DEFAULT_SETTINGS;
-  return res.data;
+  return { ...DEFAULT_SETTINGS, ...res.data };
 });
 
 const DEFAULT_EMAIL_SETTINGS: EmailSettings = {

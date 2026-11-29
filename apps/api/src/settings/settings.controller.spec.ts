@@ -60,3 +60,32 @@ describe('SettingsController access settings', () => {
     expect(settings.setMcpClientPolicy).toHaveBeenCalledWith(user, 'any', expect.objectContaining({ userAgent: 'jest' }));
   });
 });
+
+describe('SettingsController.get', () => {
+  const full = {
+    workspaceName: 'Desk',
+    workspaceSubtitle: 'it',
+    tenantTermSingular: 'Client',
+    tenantTermPlural: 'Clients',
+    tenantTermPossessive: null,
+    apiKeysEnabled: true,
+    mcpRemoteEnabled: true,
+    mcpClientPolicy: 'any',
+    passwordAccessMode: 'selected_users',
+  };
+  const controller = new SettingsController({ get: async () => full } as never);
+
+  it('gives staff the whole record', async () => {
+    await expect(controller.get({ role: 'OPERATOR' } as never)).resolves.toEqual(full);
+  });
+
+  it.each(['CLIENT_USER', 'PARTNER'])('gives %s the workspace name and terms only', async (role) => {
+    await expect(controller.get({ role } as never)).resolves.toEqual({
+      workspaceName: 'Desk',
+      workspaceSubtitle: 'it',
+      tenantTermSingular: 'Client',
+      tenantTermPlural: 'Clients',
+      tenantTermPossessive: null,
+    });
+  });
+});

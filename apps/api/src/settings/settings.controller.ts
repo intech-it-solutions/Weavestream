@@ -15,7 +15,7 @@ import {
   type UpdatePasswordShareLinksSettingInput,
   type UpdateSettingsInput,
 } from '@weavestream/shared';
-import { SettingsService } from './settings.service.js';
+import { SettingsService, type SystemSettingsDTO } from './settings.service.js';
 import { CurrentUser, type AuthedUser } from '../common/current-user.decorator.js';
 import {
   AuthedOnly,
@@ -25,7 +25,19 @@ import { ZodBody } from '../common/zod-validation.pipe.js';
 import { requestMetaOf } from '../common/request-meta.js';
 import { RequireStepUp } from '../auth/step-up/require-step-up.decorator.js';
 import { InteractiveOnly } from '../auth/interactive-only.decorator.js';
+import { isStaffRole } from '../rbac/staff-role.js';
 import { ClientAllowed } from '../rbac/client-allowed.decorator.js';
+
+/** Built by name, so a setting added later is not sent to client users. */
+function clientSettings(s: SystemSettingsDTO) {
+  return {
+    workspaceName: s.workspaceName,
+    workspaceSubtitle: s.workspaceSubtitle,
+    tenantTermSingular: s.tenantTermSingular,
+    tenantTermPlural: s.tenantTermPlural,
+    tenantTermPossessive: s.tenantTermPossessive,
+  };
+}
 
 @Controller({ path: 'settings', version: '1' })
 export class SettingsController {
@@ -35,12 +47,14 @@ export class SettingsController {
    * Read-only. Every authenticated user loads settings once per page
    * render to resolve the workspace chip + tenant term, so this must
    * be fast and cheap — see the 5s in-process cache in SettingsService.
+   * Client users get the workspace name and the tenant terms only.
    */
   @Get()
   @ClientAllowed()
   @AuthedOnly()
-  async get() {
-    return this.settings.get();
+  async get(@CurrentUser() user: AuthedUser) {
+    const settings = await this.settings.get();
+    return isStaffRole(user.role) ? settings : clientSettings(settings);
   }
 
   /**
