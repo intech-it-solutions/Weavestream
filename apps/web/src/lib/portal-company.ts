@@ -16,17 +16,18 @@ import { serverApiFetch } from './server-api/core';
  * server-side to the rows the actor is allowed to read (memberships +
  * RBAC v2 global access), so a non-admin or an operator with
  * `globalAccess=NONE` who isn't a member of the target company gets an
- * empty list and falls through to `notFound()`. Every downstream
+ * empty list and finds nothing. Every downstream
  * per-company data call (`listPasswords`, `getAsset`, …) re-enforces
  * its own permission at the controller layer, so this helper is *not*
  * the security boundary — it is a UX shortcut.
  *
- * Calls `notFound()` if no matching company is accessible to the user.
+ * Null if no matching company is accessible to the user. For a client user
+ * that includes a company whose portal is off.
  */
-export async function resolvePortalCompany(
+export async function findPortalCompany(
   me: Me,
   companySlug: string,
-): Promise<{ id: string; name: string; slug: string }> {
+): Promise<{ id: string; name: string; slug: string } | null> {
   const membership = me.memberships.find((m) => m.company.slug === companySlug);
   if (membership) return membership.company;
 
@@ -59,6 +60,17 @@ export async function resolvePortalCompany(
       if (!cursor) break;
     }
   }
+
+  return null;
+}
+
+/** `findPortalCompany`, ending in `notFound()` when there is none. */
+export async function resolvePortalCompany(
+  me: Me,
+  companySlug: string,
+): Promise<{ id: string; name: string; slug: string }> {
+  const company = await findPortalCompany(me, companySlug);
+  if (company) return company;
 
   // Dev-only Safari gotcha (not a bug in this code — leave the throw
   // as-is): this `notFound()` is logged by Next's bundled React

@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { AssetField } from '@prisma/client';
 import type { UserRole } from '@weavestream/shared';
 import type { FieldTypesRegistry } from '../field-types/field-types.registry.js';
+import { isInternalRole } from '../rbac/internal-role.js';
 
 /**
  * Phase 3 dynamic asset validator.
@@ -27,7 +28,7 @@ export interface BuildAssetSchemaOptions {
 }
 
 function isClientRole(role?: UserRole): boolean {
-  return role === 'CLIENT_USER';
+  return role !== undefined && !isInternalRole(role);
 }
 
 export function buildAssetZodSchema(

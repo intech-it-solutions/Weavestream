@@ -1,8 +1,10 @@
 import type { Metadata } from 'next';
 import { cookies } from 'next/headers';
-import { redirect } from 'next/navigation';
+import { notFound, redirect } from 'next/navigation';
 import type { ReactNode } from 'react';
+import { AuthShell } from '../../../components/shell/auth-shell';
 import { CompanyShell } from '../../../components/shell/company-shell';
+import { LogoutButton } from '../../../components/shell/logout-button';
 import { getMe, getMeForMetadata } from '../../../lib/server-api/auth';
 import { listLayouts } from '../../../lib/server-api/layouts';
 import { getAssetCountsByLayout } from '../../../lib/server-api/assets';
@@ -10,7 +12,7 @@ import { listSubnets } from '../../../lib/server-api/ipam';
 import { listPasswords } from '../../../lib/server-api/passwords';
 import { listDomains } from '../../../lib/server-api/domains';
 import { isClientUser } from '../../../lib/roles';
-import { resolvePortalCompany } from '../../../lib/portal-company';
+import { findPortalCompany, resolvePortalCompany } from '../../../lib/portal-company';
 import { getEffectiveTimezone } from '../../../lib/date-format';
 import { formatDate } from '@weavestream/shared';
 
@@ -59,11 +61,23 @@ export default async function PortalLayout({
   const me = await getMe();
   if (!me) redirect('/login');
 
-  // `resolvePortalCompany` returns the company for either a real
-  // membership or an admin preview (gated by `canAccessAdminShell` +
-  // server-side `/companies` permission filter). Callers that aren't
-  // entitled fall through to `notFound()` inside the helper.
-  const company = await resolvePortalCompany(me, companySlug);
+  // Finds the company for either a real membership or an admin preview
+  // (gated by `canAccessAdminShell` + server-side `/companies` permission
+  // filter).
+  const company = await findPortalCompany(me, companySlug);
+  if (!company) {
+    if (!isClientUser(me)) notFound();
+    // A portal that is switched off, or an address that does not exist: the
+    // same neutral page, naming nothing.
+    return (
+      <AuthShell
+        title="Nothing to show"
+        subtitle="There is nothing available for you at this address."
+      >
+        <LogoutButton />
+      </AuthShell>
+    );
+  }
   const membership = me.memberships.find((m) => m.company.id === company.id);
   const expiresAt = membership?.expiresAt ?? null;
 
