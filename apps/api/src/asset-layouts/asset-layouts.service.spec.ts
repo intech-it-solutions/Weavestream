@@ -352,9 +352,11 @@ describe('AssetLayoutsService.saveFields search reindex', () => {
         })),
         findUniqueOrThrow: jest.fn(async () => makeLayoutRow([existing])),
       },
+      $executeRaw: jest.fn(async (_s: TemplateStringsArray, ..._v: unknown[]) => 0),
     };
     const prisma = {
       assetLayout: { findUnique: jest.fn(async () => makeLayoutRow([existing])) },
+      assetFieldValue: { findMany: jest.fn(async () => []) },
       $transaction: jest.fn(async (fn: (t: typeof tx) => unknown) => fn(tx)),
     };
     const audit = { log: jest.fn() };
@@ -436,6 +438,31 @@ describe('AssetLayoutsService.saveFields search reindex', () => {
       const { service, tx } = harness(field);
       await put(service, [rowOf(field, { visibleToClients: false })]);
       expect(tx.assetField.update.mock.calls[0]![0].data.visibleToClients).toBe(false);
+    });
+
+    const other = makeField({ id: 'f-9', name: 'Other', slug: 'other', visibleToClients: false });
+    it.each([
+      ['hides a shown field', true, (f: MockFieldRow) => [rowOf(f, { visibleToClients: false })], true],
+      ['removes a shown field', true, () => [{ ...rowOf(other), id: undefined }], true],
+      ['removes a hidden field', false, () => [{ ...rowOf(other), id: undefined }], false],
+      ['shows a field', false, (f: MockFieldRow) => [rowOf(f, { visibleToClients: true })], false],
+      ['changes neither', true, (f: MockFieldRow) => [rowOf(f)], false],
+    ])('a save that %s (was shown: %s) blanks the public text in its transaction', async (_n, shown, fields, blanks) => {
+      const field = makeField({ visibleToClients: shown });
+      const { service, tx, searchIndex } = harness(field);
+      tx.assetField.create.mockImplementation(async ({ data }: { data: object }) => ({ id: 'f-new', ...data }));
+      // The rebuild fails, so only the transaction can have removed the text.
+      searchIndex.reindexLayout.mockRejectedValue(new Error('down'));
+      await put(service, fields(field), VERSION).catch((e: Error) => expect(e.message).toBe('down'));
+      const calls = tx.$executeRaw.mock.calls;
+      expect(calls).toHaveLength(blanks ? 1 : 0);
+      if (!blanks) return;
+      const [strings, ...values] = calls[0]!;
+      const sql = strings.join('?').replace(/\s+/g, ' ').trim();
+      expect(sql).toBe(
+        `UPDATE "search_index" SET "body_public" = '' WHERE "entity_type" = 'asset' AND "layout_id" = ?::uuid AND "body_public" <> ''`,
+      );
+      expect(values).toEqual(['l-1']);
     });
 
     it('refuses a stale version and writes nothing', async () => {

@@ -689,6 +689,19 @@ export class AssetLayoutsService {
         }
       }
 
+      // A field clients could read is gone for them: its text leaves client
+      // search with the same commit. The rebuild below restores the rest.
+      // Types are shared, so this covers the assets of every company.
+      const withdrawn =
+        removedIds.some((id) => existingById.get(id)!.visibleToClients) ||
+        updatedAudits.some((u) => (u.from as { visibleToClients?: boolean }).visibleToClients === true);
+      if (withdrawn) {
+        await tx.$executeRaw`
+          UPDATE "search_index" SET "body_public" = ''
+          WHERE "entity_type" = 'asset' AND "layout_id" = ${layoutId}::uuid
+            AND "body_public" <> ''`;
+      }
+
       return tx.assetLayout.findUniqueOrThrow({
         where: { id: layoutId },
         include: { fields: { where: { archivedAt: null }, orderBy: { position: 'asc' } } },
@@ -781,12 +794,12 @@ export class AssetLayoutsService {
       try {
         await this.searchIndex.reindexLayout(layoutId);
       } catch (error) {
-        // The layout change has already committed. Until the index is
-        // rebuilt, `body_public` can still hold values of a field just
-        // hidden from clients, so an admin must act on this.
+        // The layout change has already committed, and with it the text of
+        // a field just hidden from clients is gone from client search. What
+        // else the index holds is stale until an admin rebuilds it.
         this.logger.error(
           `Search reindex failed for layout ${layoutId} after a field change ` +
-            `(ref ${getTenantContext()?.requestId ?? 'none'}). Client search may show ` +
+            `(ref ${getTenantContext()?.requestId ?? 'none'}). Search may miss or show ` +
             `stale field values until \`reindex-search\` runs: ${describeError(error)}`,
         );
         throw error;
