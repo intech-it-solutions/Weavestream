@@ -9,13 +9,21 @@
 -- Rollback: code from before this migration ignores the new columns and shows
 -- every asset again. Deactivate every client user before going back.
 --
--- Deploy: stop the worker, every sync and the old API first. Nothing is correct
--- or fast about this migration under load; the rules below only keep it safe.
+-- Deploy: stop the worker, every sync and the old API first. It is not meant to
+-- run beside them; the rules below only limit the harm if it does.
 --
 -- If it fails, nothing is changed (one transaction), but the migration runner
--- records the failure and the API does not start until that is cleared:
---   prisma migrate resolve --rolled-back 0104_client_default_deny
--- Then stop what held the lock and deploy again.
+-- records the failure and every later start of the API refuses to migrate. The
+-- api container then restarts over and over, so the failure cannot be cleared
+-- inside it. With the operator's yes, in this order:
+--   1. Stop the worker, the old API and whatever else held the lock, and stop
+--      the new api container.
+--   2. Run a one-off container of the new api image, on the same network and
+--      with the same environment (DATABASE_URL), with this command only:
+--        cd /app/packages/db && ./node_modules/.bin/prisma migrate resolve --rolled-back 0104_client_default_deny
+--      With compose: docker compose run --rm --no-deps api sh -c "<the command>"
+--      It only marks the record; it does not migrate.
+--   3. Start the api again. It runs the migration from the beginning.
 --
 -- Locks: all of them are taken up front, before anything is changed, and the
 -- wait for each is short, so a running request is not queued behind a migration

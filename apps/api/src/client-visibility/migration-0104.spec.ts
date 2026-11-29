@@ -39,5 +39,10 @@ describe('migration 0104 locks', () => {
     expect(sql).toContain('migrate resolve --rolled-back 0104_client_default_deny');
     expect(sql).toMatch(/stop the worker/i);
     expect(sql).not.toMatch(/can be run again/);
+    // The api container restarts on the failure, so nothing can be run inside it.
+    expect(sql).toMatch(/one-off\s+(-- )?container of the new api image/);
+    expect(sql).toContain('cd /app/packages/db && ./node_modules/.bin/prisma migrate resolve');
+    expect(sql).toMatch(/operator's yes/);
+    expect(sql).not.toMatch(/Nothing is correct or fast/);
   });
 });

@@ -250,4 +250,4 @@ Only the requester or a super admin can view the job status and download its fil
 
 ## Embedded Passwords
 
-Passwords can be attached directly to asset records. When an asset is archived, its embedded passwords are automatically soft-archived too. Restoring the asset brings back only the passwords that were archived together with it, hidden from client users; one that was archived on its own stays archived.
+Passwords can be attached directly to asset records. When an asset is archived, its embedded passwords are automatically soft-archived too. Restoring the asset brings back only the passwords that were archived together with it (also by an earlier archive that a sync undid), hidden from client users; one that was archived on its own stays archived.
