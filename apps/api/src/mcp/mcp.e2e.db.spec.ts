@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { ValidationPipe, VersioningType } from '@nestjs/common';
+import { HttpException, ValidationPipe, VersioningType } from '@nestjs/common';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
 import cookieParser from 'cookie-parser';
@@ -119,8 +119,8 @@ describeIfDb('remote MCP endpoint (DB integration, full app)', () => {
     return port;
   }
 
-  /** Connect `user` through the real OAuth flow; returns its access token. */
-  async function connect(user: string, allowWrite: boolean): Promise<string> {
+  /** Start the real OAuth flow and have `user` approve it. */
+  async function approve(user: string, allowWrite: boolean) {
     const verifier = b64url(randomBytes(32));
     const q = new URLSearchParams({
       client_id: CLAUDE,
@@ -143,6 +143,13 @@ describeIfDb('remote MCP endpoint (DB integration, full app)', () => {
       method: 'POST',
       headers: { cookie: jar.join('; '), 'x-user': user, 'x-allow-write': String(allowWrite) },
     });
+    return { approved, verifier, jar };
+  }
+
+  /** Connect `user` through the real OAuth flow; returns its access token. */
+  async function connect(user: string, allowWrite: boolean): Promise<string> {
+    const { approved, verifier, jar } = await approve(user, allowWrite);
+    expect(approved.status).toBe(200);
     const { redirectTo } = (await approved.json()) as { redirectTo: string };
     const resume = await fetch(`${base}${new URL(redirectTo).pathname}`, {
       redirect: 'manual',
@@ -245,16 +252,25 @@ describeIfDb('remote MCP endpoint (DB integration, full app)', () => {
     consentServer = createServer(async (req: IncomingMessage, res: ServerResponse) => {
       const uid = (req.url ?? '').split('/').pop()!;
       req.url = `/api/v1/oauth-consent/${uid}/approve`;
-      const out = await consent.approve(
-        actorOf(String(req.headers['x-user'])),
-        uid,
-        req.headers['x-allow-write'] === 'true',
-        req,
-        res,
-        { ip: '203.0.113.9', userAgent: 'e2e' },
-      );
+      let status = 200;
+      let body: unknown;
+      try {
+        body = await consent.approve(
+          actorOf(String(req.headers['x-user'])),
+          uid,
+          req.headers['x-allow-write'] === 'true',
+          req,
+          res,
+          { ip: '203.0.113.9', userAgent: 'e2e' },
+        );
+      } catch (err) {
+        // What Nest would answer; without it the request would hang.
+        status = err instanceof HttpException ? err.getStatus() : 500;
+        body = { message: err instanceof Error ? err.message : String(err) };
+      }
+      res.statusCode = status;
       res.setHeader('content-type', 'application/json');
-      res.end(JSON.stringify(out));
+      res.end(JSON.stringify(body));
     });
     await new Promise<void>((ok) => consentServer.listen(0, '127.0.0.1', ok));
     consentBase = `http://127.0.0.1:${(consentServer.address() as AddressInfo).port}`;
@@ -293,7 +309,7 @@ describeIfDb('remote MCP endpoint (DB integration, full app)', () => {
     });
     await prisma.oAuthArtifact.deleteMany({ where: { grantId: { in: grants.map((g) => g.grantId) } } });
     for (const id of [USER_A, USER_B, USER_C]) {
-      await prisma.oAuthArtifact.deleteMany({ where: { kind: 'Session', payload: { path: ['accountId'], equals: id } } });
+      await prisma.oAuthArtifact.deleteMany({ where: { kind: { in: ['Session', 'Grant'] }, payload: { path: ['accountId'], equals: id } } });
     }
     await prisma.articleVersion?.deleteMany?.({ where: { article: { companyId: { in: [CO_X, CO_Y] } } } });
     await prisma.article.deleteMany({ where: { companyId: { in: [CO_X, CO_Y] } } });
@@ -459,7 +475,12 @@ describeIfDb('remote MCP endpoint (DB integration, full app)', () => {
     });
 
     // A client user cannot connect an AI app at all.
-    await expect(connect(USER_C, false)).rejects.toThrow();
+    for (const allowWrite of [false, true]) {
+      const { approved } = await approve(USER_C, allowWrite);
+      expect(approved.status).toBe(403);
+      expect(await approved.json()).toEqual({ message: 'AI connections are not available for this account.' });
+    }
+    expect(await prisma.mcpConnection.count({ where: { userId: USER_C } })).toBe(0);
     await client.close();
   });
 
