@@ -683,7 +683,7 @@ describe('UploadsService.softDeleteFromPhotos (state gate)', () => {
     return { service, audit, updateMany };
   }
 
-  const actor = { id: 'user-1' } as never;
+  const actor = { id: 'user-1', role: 'OPERATOR' } as never;
   const meta = { ip: '127.0.0.1', userAgent: 'jest' };
 
   it('rejects a live article image', async () => {
@@ -819,13 +819,17 @@ describe('UploadsService.assertReadable (CLIENT_USER gate)', () => {
       },
       article: {
         findFirst: jest.fn().mockResolvedValue(opts.article ?? null),
+        findMany: jest.fn().mockResolvedValue(opts.article ? [opts.article] : []),
       },
       password: {
         findFirst: jest.fn().mockResolvedValue(opts.password ?? null),
+        findMany: jest.fn().mockResolvedValue(opts.password ? [opts.password] : []),
       },
       assetField: {
         findFirst: jest.fn().mockResolvedValue(opts.assetField ?? null),
+        findMany: jest.fn().mockResolvedValue(opts.assetField ? [opts.assetField] : []),
       },
+      company: { findFirst: jest.fn().mockResolvedValue({ logoUploadId: null }) },
       // The asset an upload is linked to still exists.
       asset: {
         findMany: jest.fn(async (a: { where: { id: { in: string[] } } }) => a.where.id.in.map((id) => ({ id }))),
@@ -1017,7 +1021,7 @@ describe('UploadsService.assertReadable (CLIENT_USER gate)', () => {
         mimeType: 'image/png',
         filename: 'a.png',
       },
-      password: { id: 'pw-ok', visibleToClients: true, archivedAt: null, restrictedToUserIds: [] },
+      password: { id: 'pw-ok', visibleToClients: true, restrictedToUserIds: [] },
     });
     const result = await service.openImageStream(
       'c1',
@@ -1071,13 +1075,14 @@ describe('UploadsService.assertReadable (CLIENT_USER gate)', () => {
     ).rejects.toBeInstanceOf(NotFoundException);
   });
 
-  it('allows CLIENT_USER on an upload attached to a general asset (no flag)', async () => {
+  it('allows CLIENT_USER on a shown panel attachment of a shown asset', async () => {
     const { service, prisma } = makeService({
       upload: {
         id: 'u1',
         companyId: 'c1',
         attachedToType: 'asset',
         attachedToId: 'asset-1',
+        visibleToClients: true,
         storageKey: 'k',
         thumbnailKey: null,
         mimeType: 'image/png',
@@ -1091,9 +1096,9 @@ describe('UploadsService.assertReadable (CLIENT_USER gate)', () => {
       clientActor,
     );
     expect(result).not.toBeNull();
-    expect(prisma.article.findFirst).not.toHaveBeenCalled();
-    expect(prisma.password.findFirst).not.toHaveBeenCalled();
-    expect(prisma.assetField.findFirst).not.toHaveBeenCalled();
+    expect(prisma.article.findMany).not.toHaveBeenCalled();
+    expect(prisma.password.findMany).not.toHaveBeenCalled();
+    expect(prisma.assetField.findMany).not.toHaveBeenCalled();
   });
 
   it('denies CLIENT_USER on an orphan upload with null attachedToType', async () => {
@@ -1398,7 +1403,7 @@ describe('UploadsService.paginatedList CLIENT_USER filter', () => {
         });
       });
     const articleFindMany = jest.fn().mockResolvedValue([{ id: 'art-ok' }]);
-    const passwordFindMany = jest.fn().mockImplementation(async (args: { where: { id?: { in?: string[] } } }) => {
+    const passwordFindMany = jest.fn().mockImplementation(async (args: { where: { id?: { in?: string[] }; visibleToClients?: boolean } }) => {
       const ids = new Set(args.where.id?.in ?? []);
       return [
         { id: 'pw-ok', visibleToClients: true, archivedAt: null, restrictedToUserIds: [] },
@@ -1410,11 +1415,12 @@ describe('UploadsService.paginatedList CLIENT_USER filter', () => {
           visibleToClients: false,
           restrictedToUserIds: ['other-op'],
         },
-      ].filter((row) => ids.has(row.id));
+      ].filter((row) => ids.has(row.id) && (args.where.visibleToClients !== true || row.visibleToClients));
     });
     const assetFieldFindMany = jest.fn().mockResolvedValue([{ id: 'fld-ok' }]);
     const prisma = {
       upload: { findMany },
+      company: { findFirst: jest.fn().mockResolvedValue({ logoUploadId: null }) },
       article: { findMany: articleFindMany },
       password: { findMany: passwordFindMany },
       assetField: { findMany: assetFieldFindMany },
@@ -1422,8 +1428,12 @@ describe('UploadsService.paginatedList CLIENT_USER filter', () => {
       asset: {
         findMany: jest.fn(async (a: { where: { id: { in: string[] } } }) => a.where.id.in.map((id) => ({ id }))),
       },
-      // H3: no FILE field value holds the upload, and history removed nothing.
-      $queryRaw: jest.fn().mockResolvedValue([]),
+      // A visible field of a shown asset holds one upload; history removed nothing.
+      $queryRaw: jest.fn(async (sql: TemplateStringsArray) =>
+        sql.join('').includes('FROM asset_field_values')
+          ? [{ uploadId: 'u-fld-ok', visible: true, shown: true }]
+          : [],
+      ),
     };
     const service = new UploadsService(
       prisma as never,
@@ -1456,7 +1466,7 @@ describe('UploadsService.paginatedList CLIENT_USER filter', () => {
 
   it('drops uploads attached to hidden parents for CLIENT_USER', async () => {
     const { service } = build([
-      { id: 'u-asset', isImage: true, attachedToType: 'asset', attachedToId: 'a' },
+      { id: 'u-asset', isImage: true, attachedToType: 'asset', attachedToId: 'a', visibleToClients: true },
       {
         id: 'u-art-ok',
         isImage: true,

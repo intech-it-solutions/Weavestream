@@ -54,6 +54,10 @@ function matches(row: Record<string, unknown> | null | undefined, where: Record<
   if (!row) return null;
   for (const [k, v] of Object.entries(where)) {
     if (k === 'id' || k === 'companyId') continue;
+    if (k === 'company') {
+      expect(v).toEqual({ portalEnabled: true, archivedAt: null });
+      continue;
+    }
     if (row[k] !== v) return null;
   }
   return row;
@@ -76,10 +80,21 @@ function build(row: Upload, parents: Parents) {
     },
     password: {
       findFirst: jest.fn(async (a: { where: Record<string, unknown> }) => matches(parents.password, a.where)),
+      findMany: jest.fn(async (a: { where: Record<string, unknown> }) => {
+        const hit = matches(parents.password, a.where);
+        return hit ? [hit] : [];
+      }),
     },
     assetField: {
       findFirst: jest.fn(async (a: { where: Record<string, unknown> }) => matches(parents.assetField, a.where)),
+      findMany: jest.fn(async (a: { where: Record<string, unknown> }) => {
+        const hit = matches(parents.assetField, a.where);
+        return hit ? [hit] : [];
+      }),
     },
+    company: { findFirst: jest.fn().mockResolvedValue({ logoUploadId: null }) },
+    // A visible field of a shown asset holds the upload.
+    $queryRaw: jest.fn().mockResolvedValue([{ uploadId: row.id, visible: true, shown: true }]),
     asset: { findFirst: jest.fn().mockResolvedValue({ id: 'asset-1' }) },
   };
   const audit = { log: jest.fn() };

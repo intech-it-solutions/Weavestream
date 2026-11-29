@@ -491,15 +491,13 @@ describe('SearchService client upload visibility (M3)', () => {
 
   it('gates upload hits for a client on the parent entity, inside the single query', async () => {
     const actor = makeActor('CLIENT_USER');
-    const { sql, values } = await runSearch(actor);
+    const { sql } = await runSearch(actor);
     expect(sql).toContain("si.entity_type <> 'upload'");
     expect(sql).toContain("u.attached_to_type");
     for (const table of ['passwords', 'articles', 'asset_fields', 'asset_field_values', 'asset_versions']) {
       expect(sql).toContain(table);
     }
     expect(sql).toContain('u.deleted_at IS NULL');
-    // The actor id (own unlinked upload) is a bound value, never SQL text.
-    expect(values).toContain(actor.id);
     expect(sql).not.toContain(actor.id);
   });
 

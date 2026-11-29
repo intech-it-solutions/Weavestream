@@ -224,7 +224,7 @@ export class SearchService {
         Prisma.sql`(si.entity_type <> 'upload' OR EXISTS (
           SELECT 1 FROM uploads u
           WHERE u.id = si.entity_id AND u.company_id = si.company_id
-            AND ${clientReadableUploadSql('u', actor.id)}
+            AND ${clientReadableUploadSql('u')}
         ))`,
       );
     }

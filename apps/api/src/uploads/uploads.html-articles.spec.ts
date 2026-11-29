@@ -109,7 +109,7 @@ describe('article upload scans read html_source too', () => {
 });
 
 describe('clientReadableUploadSql article body match', () => {
-  const { sql, values } = Prisma.sql`${clientReadableUploadSql('u', '99999999-9999-4999-8999-999999999999')}`;
+  const { sql, values } = Prisma.sql`${clientReadableUploadSql('u')}`;
 
   it('reads content, markdown_source, then html_source', () => {
     expect(sql).toContain('COALESCE(a.content::text, a.markdown_source, a.html_source)');
@@ -121,7 +121,7 @@ describe('clientReadableUploadSql article body match', () => {
     expect(sql.indexOf('ILIKE')).toBeLessThan(sql.indexOf('~*'));
   });
 
-  it('binds the actor id', () => {
-    expect(values).toContain('99999999-9999-4999-8999-999999999999');
+  it('takes nothing about the actor: no client has files of their own', () => {
+    expect(values).toEqual([]);
   });
 });
