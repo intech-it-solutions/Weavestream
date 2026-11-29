@@ -2648,7 +2648,8 @@ export class AssetsService {
       if (!fileFieldIds.has(v.assetFieldId) || !Array.isArray(v.value)) continue;
       for (const e of v.value as unknown[]) {
         const uploadId = (e as { uploadId?: unknown } | null)?.uploadId;
-        if (typeof uploadId === 'string') fieldUploadIds.add(uploadId);
+        // Older values hold the id as it was typed; `uploads.id` is lower case.
+        if (typeof uploadId === 'string') fieldUploadIds.add(uploadId.toLowerCase());
       }
     }
     // A file whose row is live but whose bytes are gone cannot be copied:
@@ -2704,6 +2705,12 @@ export class AssetsService {
     // Files on the asset's attachments panel (not in a FILE field) come too.
     // The copy already exists, so a failure here never fails it; but it does
     // stop a move from archiving the original, which still holds the file.
+    //
+    // A file that was removed from a hidden, archived or deleted field still
+    // sits on the asset, kept from client users only by the asset's version
+    // history. The copy starts with no such history, so it would show the
+    // file: it is not copied. That counts as incomplete, because staff do see
+    // the file on the original.
     try {
       const panel = await this.prisma.upload.findMany({
         where: {
@@ -2715,7 +2722,18 @@ export class AssetsService {
         },
         select: { id: true },
       });
+      const removedFromHidden = await this.uploads.removedFromHiddenFields(
+        sourceCompanyId,
+        panel.map((u) => ({ id: u.id, attachedToId: id })),
+      );
       for (const u of panel) {
+        if (removedFromHidden.has(u.id)) {
+          attachmentsIncomplete = true;
+          this.logger.warn(
+            `Copy ${created.id} of ${id}: attachment ${u.id} not copied: it was removed from a field hidden from client users.`,
+          );
+          continue;
+        }
         let newId: string | null = null;
         try {
           const copied = await this.copyUploadOrSkip(actor, sourceCompanyId, id, u.id, targetCompanyId, meta);

@@ -28,6 +28,8 @@ function harness(
     synced?: number;
     passwords?: number;
     linkAlive?: boolean;
+    /** Panel uploads the uploads service says were removed from a hidden field. */
+    removedFromHidden?: string[];
     requiredLink?: boolean;
   } = {},
 ) {
@@ -58,7 +60,13 @@ function harness(
     password: { count: jest.fn().mockResolvedValue(opts.passwords ?? 0) },
   };
   let n = 0;
-  const uploads = { copyToCompany: jest.fn(async () => `up-new-${++n}`) };
+  const uploads = {
+    copyToCompany: jest.fn(async () => `up-new-${++n}`),
+    removedFromHiddenFields: jest.fn(
+      async (_companyId: string, rows: Array<{ id: string }>) =>
+        new Set(rows.map((r) => r.id).filter((x) => opts.removedFromHidden?.includes(x))),
+    ),
+  };
   const audit = { log: jest.fn().mockResolvedValue(undefined) };
   const svc = new AssetsService(
     prisma as never,
@@ -293,6 +301,59 @@ describe('AssetsService.clone', () => {
     await h.svc.clone(ACTOR, SRC, 'a-1', DST, { archiveOriginal: false }, META);
     const panelWhere = h.prisma.upload.findMany.mock.calls[0]![0].where;
     expect(panelWhere.id.notIn).toEqual(expect.arrayContaining(['up-hidden']));
+  });
+
+  it('treats a hidden-field id stored in upper case as the same file', async () => {
+    const h = harness();
+    h.prisma.asset.findFirst.mockResolvedValueOnce({
+      id: 'a-1', companyId: SRC, name: 'FW13', archivedAt: null,
+      assetLayout: { ...LAYOUT, fields: [...LAYOUT.fields, { id: 'f-hfile', slug: 'hidden_file', name: 'Hidden', fieldType: 'FILE', archivedAt: null, isRequired: false }] },
+      fieldValues: [{ assetFieldId: 'f-hfile', value: [{ uploadId: 'UP-HIDDEN' }] }],
+    });
+    await h.svc.clone(ACTOR, SRC, 'a-1', DST, { archiveOriginal: false }, META);
+    expect(h.prisma.upload.findMany.mock.calls[0]![0].where.id.notIn).toEqual(['up-hidden']);
+  });
+
+  describe('a file that was removed from a hidden, archived or deleted field', () => {
+    it('is not copied as a panel attachment; the other panel files are', async () => {
+      const h = harness({ removedFromHidden: ['up-removed'] });
+      h.prisma.upload.findMany.mockResolvedValue([{ id: 'up-removed' }, { id: 'up-panel' }]);
+      const res = await h.svc.clone(ACTOR, SRC, 'a-1', DST, { archiveOriginal: false }, META);
+      const copied = h.uploads.copyToCompany.mock.calls.map((c) => (c as unknown[])[3]);
+      expect(copied).toEqual(['up-1', 'up-panel']);
+      expect(res.attachmentsIncomplete).toBe(true);
+    });
+
+    it('is asked for once, with the source company and asset', async () => {
+      const h = harness();
+      await h.svc.clone(ACTOR, SRC, 'a-1', DST, { archiveOriginal: false }, META);
+      expect(h.uploads.removedFromHiddenFields).toHaveBeenCalledTimes(1);
+      expect(h.uploads.removedFromHiddenFields).toHaveBeenCalledWith(SRC, [{ id: 'up-panel', attachedToId: 'a-1' }]);
+    });
+
+    it('is logged by id, and a move keeps the original', async () => {
+      const h = harness({ removedFromHidden: ['up-panel'] });
+      const warn = jest.spyOn((h.svc as unknown as { logger: { warn: () => void } }).logger, 'warn').mockImplementation();
+      const res = await h.svc.clone(ACTOR, SRC, 'a-1', DST, { archiveOriginal: true }, META);
+      expect(res).toMatchObject({ originalArchived: false, attachmentsIncomplete: true });
+      expect(h.archive).not.toHaveBeenCalled();
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('up-panel'));
+    });
+
+    it('is reported by a bulk copy', async () => {
+      const h = harness({ removedFromHidden: ['up-panel'] });
+      const bulk = await h.svc.cloneMany(ACTOR, SRC, ['a-1'], DST, { archiveOriginal: false }, META);
+      expect(bulk.ok).toEqual(['a-1']);
+      expect(bulk.failed).toEqual([expect.objectContaining({ id: 'a-1', code: 'attachments_incomplete' })]);
+    });
+
+    it('copies no panel file when the lookup fails, and says the copy is incomplete', async () => {
+      const h = harness();
+      h.uploads.removedFromHiddenFields.mockRejectedValueOnce(new Error('db blip'));
+      const res = await h.svc.clone(ACTOR, SRC, 'a-1', DST, { archiveOriginal: true }, META);
+      expect(res).toMatchObject({ originalArchived: false, attachmentsIncomplete: true });
+      expect(h.uploads.copyToCompany).toHaveBeenCalledTimes(1); // the field file only
+    });
   });
 });
 
