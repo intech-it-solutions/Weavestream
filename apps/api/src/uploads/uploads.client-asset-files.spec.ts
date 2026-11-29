@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { NotFoundException } from '@nestjs/common';
 import { Prisma, type Upload } from '@prisma/client';
 import { clientReadableUploadSql } from './client-upload-visibility.js';
+import { tenantGuarded } from '../prisma/tenant-scope.testing.js';
 import { UploadsService } from './uploads.service.js';
 
 /**
@@ -129,7 +130,7 @@ function build(
     assetField: { findMany: jest.fn().mockResolvedValue([]) },
   };
   const service = new UploadsService(
-    prisma as never,
+    tenantGuarded(prisma, [CO]) as never,
     {} as never,
     { client: {} } as never,
     audit as never,
@@ -278,7 +279,7 @@ describe('client photo pages', () => {
     );
     const { service, prisma } = build([], []);
     prisma.upload.findFirst.mockImplementation(
-      async (a: { where: { AND: Array<{ id?: string }> } }) => all.find((r) => r.id === a.where.AND[1]!.id) ?? null,
+      async (a: { where: { AND: Array<{ id?: string }> } }) => all.find((r) => r.id === a.where.AND[0]!.id) ?? null,
     );
     prisma.upload.findMany.mockImplementation(
       async (a: { take: number; cursor?: { id: string } }) => {

@@ -770,7 +770,8 @@ export class AssetsService {
     // The place of a row the reader may not see must not decide the page.
     if (options.cursor && isClientReader(actor.role)) {
       const from = await this.prisma.asset.findFirst({
-        where: { AND: [where, { id: options.cursor }] },
+        // `companyId` stays on top, where the tenant middleware looks for it.
+        where: { ...where, AND: [...[where.AND ?? []].flat(), { id: options.cursor }] },
         select: { id: true },
       });
       if (!from) return { items: [], nextCursor: null };

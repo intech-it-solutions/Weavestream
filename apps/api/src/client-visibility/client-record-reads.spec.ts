@@ -8,6 +8,7 @@ import {
   passwordReadWhereFor,
 } from '../passwords/password-access-policy.js';
 import { PasswordsService } from '../passwords/passwords.service.js';
+import { tenantGuarded } from '../prisma/tenant-scope.testing.js';
 
 /**
  * Articles, folders, passwords and domains: every read a client user can reach
@@ -43,13 +44,14 @@ function build() {
     user: { findMany: jest.fn(async () => []) },
     $queryRaw: jest.fn(async (_: { sql: string }) => [] as unknown[]),
   };
+  const guarded = tenantGuarded(prisma, [CO]);
   const none = {} as never;
   return {
     prisma,
-    articles: new ArticlesService(prisma as never, none, none, none, none, none, none),
-    folders: new FoldersService(prisma as never, none),
-    passwords: new PasswordsService(prisma as never, none, none, none, none, none),
-    domains: new DomainsService(prisma as never, none),
+    articles: new ArticlesService(guarded as never, none, none, none, none, none, none),
+    folders: new FoldersService(guarded as never, none),
+    passwords: new PasswordsService(guarded as never, none, none, none, none, none),
+    domains: new DomainsService(guarded as never, none),
   };
 }
 

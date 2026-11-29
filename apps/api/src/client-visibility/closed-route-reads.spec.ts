@@ -4,6 +4,7 @@ import { ExpirationDismissalsService } from '../expirations/expiration-dismissal
 import { ExpirationsService } from '../expirations/expirations.service.js';
 import { IpamService } from '../ipam/ipam.service.js';
 import { FULL_PASSWORD_ACCESS } from '../passwords/password-access-policy.js';
+import { tenantGuarded } from '../prisma/tenant-scope.testing.js';
 import { RelationsService } from '../relations/relations.service.js';
 
 /**
@@ -46,7 +47,7 @@ describe('expiries', () => {
     prisma.assetField.findMany.mockResolvedValue([
       { id: FIELD, slug: 'warranty', name: 'Warranty', fieldType: 'DATE', options: { isExpiry: true } },
     ]);
-    const service = new ExpirationsService(prisma as never, none);
+    const service = new ExpirationsService(tenantGuarded(prisma, [CO]) as never, none);
     for (const name of ['listDomainExpirations', 'listPasswordExpirations', 'listAssetFieldExpirations'] as const) {
       await (service as unknown as Record<string, (o: unknown) => Promise<unknown>>)[name]!({ actor: client, companyId: CO });
     }
@@ -60,7 +61,7 @@ describe('expiries', () => {
     ['domain', 'tls', 'monitoredDomain'], ['password', 'expiry', 'password'], ['asset-field', FIELD, 'asset'],
   ] as const)('a client cannot dismiss a hidden %s', async (kind, source, table) => {
     const prisma = world();
-    const service = new ExpirationDismissalsService(prisma as never, none, none);
+    const service = new ExpirationDismissalsService(tenantGuarded(prisma, [CO]) as never, none, none);
     const due = (service as unknown as { currentDueDate: (...a: unknown[]) => Promise<unknown> }).currentDueDate(
       client, CO, { kind, entityId: ID, source },
     );
@@ -72,7 +73,7 @@ describe('expiries', () => {
 describe('related items', () => {
   it.each(['asset', 'article', 'password'] as const)('a client needs a shown %s to ask for its links', async (kind) => {
     const prisma = world();
-    const service = new RelationsService(prisma as never);
+    const service = new RelationsService(tenantGuarded(prisma, [CO]) as never);
     await expect(
       service.listRelated({ actor: client, companyId: CO, entityType: kind, entityId: ID }),
     ).rejects.toBeInstanceOf(NotFoundException);
@@ -88,7 +89,7 @@ describe('related items', () => {
         { sourceType: 'Asset', sourceId: ID, targetType: 'Asset', targetId: 'a2' },
         { sourceType: 'Asset', sourceId: ID, targetType: 'Article', targetId: 'r2' },
       ]);
-      await new RelationsService(prisma as never).listRelated({
+      await new RelationsService(tenantGuarded(prisma, [CO]) as never).listRelated({
         actor, companyId: CO, entityType: 'asset', entityId: ID,
       });
       expect(prisma.asset.findMany.mock.calls[0]![0].where).toEqual({ companyId: CO, id: { in: ['a2'] }, ...rule });
@@ -98,7 +99,7 @@ describe('related items', () => {
 
   it('labels: every link that touches a record that is not shown is left out', async () => {
     const prisma = world();
-    await new RelationsService(prisma as never).listRelationTypes(CO, undefined, client);
+    await new RelationsService(tenantGuarded(prisma, [CO]) as never).listRelationTypes(CO, undefined, client);
     for (const table of ['asset', 'article', 'password'] as const) {
       expect(prisma[table].findMany.mock.calls[0]![0].where).toEqual({ companyId: CO, NOT: RULE });
     }
@@ -107,7 +108,7 @@ describe('related items', () => {
   it.each(['asset', 'article'] as const)('the assistant tool needs a shown %s too', async (kind) => {
     const prisma = world();
     const tool = new GetRelatedItemsAiTool(
-      none, { can: async () => ({ allowed: true }) } as never, prisma as never, none,
+      none, { can: async () => ({ allowed: true }) } as never, tenantGuarded(prisma, [CO]) as never, none,
     );
     await expect(
       tool.execute({ actor: client } as never, { entity_type: kind, entity_id: ID, entity_name: 'x' }, CO),
@@ -119,7 +120,7 @@ describe('related items', () => {
 describe('subnet occupants', () => {
   it('a client gets only shown assets', async () => {
     const prisma = world();
-    const service = new IpamService(prisma as never, none);
+    const service = new IpamService(tenantGuarded(prisma, [CO]) as never, none);
     await service.listOccupants(CO, '10.0.0.0/24', { clientVisibleOnly: true });
     await service.listOccupants(CO, '10.0.0.0/24');
     const text = (call: unknown[]) => JSON.stringify(call);

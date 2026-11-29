@@ -184,7 +184,7 @@ export class CompaniesService {
     // The place of a row the reader may not see must not decide the page.
     if (client && options.cursor) {
       const from = await this.prisma.company.findFirst({
-        where: { AND: [where, { id: options.cursor }] },
+        where: { ...where, AND: [{ id: options.cursor }] },
         select: { id: true },
       });
       if (!from) return { items: [], nextCursor: null };

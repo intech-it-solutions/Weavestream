@@ -16,6 +16,8 @@
     "src/passwords/password-links.testing.ts",
     // In-memory People store for the match specs.
     "src/assets/people-world.testing.ts",
+    // The tenant rule around a fake Prisma client, for specs.
+    "src/prisma/tenant-scope.testing.ts",
     // Breeze contract check (CI tooling, scripts/check-breeze-contract.ts);
     // it loads the TypeScript compiler, which the images do not ship.
     "src/integrations/drivers/breeze/breeze-upstream-contract.ts"

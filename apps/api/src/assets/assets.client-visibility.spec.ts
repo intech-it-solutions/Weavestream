@@ -1,4 +1,5 @@
 import { BadRequestException, NotFoundException } from '@nestjs/common';
+import { tenantGuarded } from '../prisma/tenant-scope.testing.js';
 import { AssetsService } from './assets.service.js';
 
 /**
@@ -59,7 +60,7 @@ function build(found: unknown = assetRow()) {
   };
   const searchIndex = { matchAssetIds: jest.fn().mockResolvedValue([]) };
   const service = new AssetsService(
-    prisma as never, {} as never, {} as never, {} as never, {} as never,
+    tenantGuarded(prisma, [CO]) as never, {} as never, {} as never, {} as never, {} as never,
     searchIndex as never, {} as never, { isStarred: jest.fn().mockResolvedValue(false) } as never, {} as never,
   );
   for (const name of ['hydrateFileFields', 'hydrateTagFields']) {

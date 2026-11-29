@@ -10,6 +10,7 @@ import {
   type ArticleVersion,
   type Folder,
 } from '@prisma/client';
+import { tenantGuarded } from '../prisma/tenant-scope.testing.js';
 import { ArticlesService, StaleArticleError } from './articles.service.js';
 import type { AuthedUser } from '../common/current-user.decorator.js';
 
@@ -2219,7 +2220,7 @@ describe('AI summary lifecycle (Phase 4)', () => {
       enqueueArticleSummary: jest.fn().mockResolvedValue('job-1'),
     };
     const svc = new ArticlesService(
-      stubs.prisma as never,
+      tenantGuarded(stubs.prisma, ['c-1']) as never,
       stubs.audit as never,
       stubs.stars as never,
       stubs.uploads as never,
@@ -2471,7 +2472,7 @@ describe('AI summary lifecycle — integration writer (Phase 4)', () => {
     const gate = { isAutoSummariesEnabled: jest.fn().mockResolvedValue(gateOn) };
     const queues = { enqueueArticleSummary: jest.fn().mockResolvedValue('job-1') };
     const svc = new ArticlesService(
-      stubs.prisma as never,
+      tenantGuarded(stubs.prisma, ['c-1']) as never,
       stubs.audit as never,
       stubs.stars as never,
       stubs.uploads as never,
@@ -2767,7 +2768,7 @@ describe('html editor mode', () => {
   function service(initial: Parameters<typeof makeStubs>[0] = {}) {
     const stubs = makeStubs(initial);
     const svc = new ArticlesService(
-      stubs.prisma as never,
+      tenantGuarded(stubs.prisma, ['c-1']) as never,
       stubs.audit as never,
       stubs.stars as never,
       stubs.uploads as never,
@@ -2976,7 +2977,7 @@ describe('staff identity is not served to CLIENT_USER (M4)', () => {
       updatedAt: new Date('2024-01-01T00:00:00Z'),
     });
     const svc = new ArticlesService(
-      stubs.prisma as never,
+      tenantGuarded(stubs.prisma, ['c-1']) as never,
       stubs.audit as never,
       stubs.stars as never,
       stubs.uploads as never,

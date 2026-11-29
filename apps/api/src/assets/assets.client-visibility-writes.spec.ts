@@ -1,3 +1,4 @@
+import { tenantGuarded } from '../prisma/tenant-scope.testing.js';
 import { AssetsService } from './assets.service.js';
 
 /**
@@ -42,7 +43,7 @@ function build(opts: { rule?: boolean; archivedShown?: boolean } = {}) {
     cascadeRestoreFromAsset: jest.fn(async () => ({ restored: 0 })),
   };
   const service = new AssetsService(
-    prisma as never, audit as never, none, none, none, { upsertAsset } as never,
+    tenantGuarded(prisma, [CO]) as never, audit as never, none, none, none, { upsertAsset } as never,
     passwords as never, none, none,
   );
   for (const [name, value] of [
@@ -91,7 +92,7 @@ describe('archive', () => {
     await service.archive(actor, CO, ASSET, META);
     const { data } = tx.asset.updateMany.mock.calls[0]![0];
     expect(data).toMatchObject({ visibleToClients: false });
-    expect(upsertAsset).toHaveBeenCalledWith(tx, ASSET, CO);
+    expect(upsertAsset).toHaveBeenCalledWith(tenantGuarded(tx, [CO]), ASSET, CO);
     expect(passwords.cascadeArchiveFromAsset).toHaveBeenCalledWith(CO, ASSET, data.archivedAt);
     expect(audit.log.mock.calls[0]![0]).toMatchObject({
       before: { archivedAt: null, visibleToClients: true },

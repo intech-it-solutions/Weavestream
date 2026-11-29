@@ -1448,7 +1448,7 @@ export class UploadsService {
     let cursor = opts.cursor;
     // Nor may the place of a file the reader cannot see decide the page.
     if (client && cursor) {
-      const from = await this.prisma.upload.findFirst({ where: { AND: [where, { id: cursor }] } });
+      const from = await this.prisma.upload.findFirst({ where: { ...where, AND: [{ id: cursor }] } });
       if (!from || (await this.presentForList(companyId, [from], opts)).length === 0) {
         return { items: [], nextCursor: null };
       }

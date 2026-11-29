@@ -1,3 +1,4 @@
+import { tenantGuarded } from '../prisma/tenant-scope.testing.js';
 import { FoldersService } from './folders.service.js';
 
 const CO = '00000000-0000-4000-8000-0000000000c1';
@@ -23,7 +24,7 @@ function build() {
     $transaction: jest.fn(async (ops: Array<Promise<unknown>>) => Promise.all(ops)),
   };
   const audit = { log: jest.fn(async (_: { after: unknown }) => undefined) };
-  return { service: new FoldersService(prisma as never, audit as never), prisma, audit };
+  return { service: new FoldersService(tenantGuarded(prisma, [CO]) as never,audit as never), prisma, audit };
 }
 
 describe('archiving a folder with its articles', () => {

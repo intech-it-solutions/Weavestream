@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import type { AuthedUser } from '../common/current-user.decorator.js';
 import { FULL_PASSWORD_ACCESS } from '../passwords/password-access-policy.js';
+import { tenantGuarded } from '../prisma/tenant-scope.testing.js';
 import { FieldTypesRegistry } from '../field-types/field-types.registry.js';
 
 jest.mock('../uploads/uploads.service.js', () => ({
@@ -394,7 +395,7 @@ function makeWorld() {
   };
   const searchIndex = { upsertAsset: jest.fn().mockResolvedValue(undefined) };
   const service = new AssetsService(
-    prisma as never,
+    tenantGuarded(prisma, [CO, OTHER_CO]) as never,
     audit as never,
     new FieldTypesRegistry() as never,
     {} as never,
@@ -614,7 +615,7 @@ describe('asset version history: restore', () => {
     // Written inside update()'s transaction (logWithClient on the tx), not afterwards.
     const rows = audit.logWithClient.mock.calls.filter((c) => c[1].action === 'asset.version.restored');
     expect(rows).toHaveLength(1);
-    expect(rows[0]![0]).toBe(tx);
+    expect(rows[0]![0]).toBe(tenantGuarded(tx, [CO, OTHER_CO]));
     expect(audit.log.mock.calls.some((c) => c[0].action === 'asset.version.restored')).toBe(false);
     const call = rows[0]![1];
     expect(call).toMatchObject({
@@ -939,7 +940,7 @@ describe('asset version history: redaction (erasure)', () => {
     w.audit.logWithClient.mockClear();
     await w.service.redactVersions(staff, CO, w.id, { fieldId: F_INTERNAL }, meta);
     const row = w.audit.logWithClient.mock.calls.find((c) => c[1].action === 'asset.version.redacted')!;
-    expect(row[0]).toBe(w.tx);
+    expect(row[0]).toBe(tenantGuarded(w.tx, [CO, OTHER_CO]));
     expect(row[1]).toMatchObject({
       entityType: 'Asset',
       entityId: w.id,

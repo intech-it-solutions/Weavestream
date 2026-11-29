@@ -2,6 +2,7 @@ import { ArticlesService } from '../articles/articles.service.js';
 import { AssetsService } from '../assets/assets.service.js';
 import { CompaniesService } from '../companies/companies.service.js';
 import { DomainsService } from '../domains/domains.service.js';
+import { tenantGuarded } from '../prisma/tenant-scope.testing.js';
 import { UploadsService } from '../uploads/uploads.service.js';
 
 /**
@@ -27,16 +28,19 @@ function model() {
 }
 
 function build() {
-  const prisma = {
+  const fake = {
     asset: model(), article: model(), articleVersion: model(), monitoredDomain: model(), company: model(), upload: model(),
     user: model(), companyStar: model(), assetField: model(),
     membership: { findMany: jest.fn(async () => [{ companyId: CO }]) },
     $queryRaw: jest.fn(async () => []),
   };
+  // The services ask through the real tenant rule; the mocks are read directly.
+  const prisma = tenantGuarded(fake, [CO]);
   const none = {} as never;
   const opts = { cursor: CURSOR };
   const lists = {
-    asset: (a: never) => new AssetsService(...([prisma, ...Array(12).fill({})] as never as ConstructorParameters<typeof AssetsService>)).list(a, CO, opts),
+    asset: (a: never, over: object = {}, search: object = {}) =>
+      new AssetsService(prisma as never, none, none, none, none, search as never, none, none, none).list(a, CO, { ...opts, ...over }),
     article: (a: never) => new ArticlesService(prisma as never, none, none, none, none, none, none).list(a, CO, opts),
     monitoredDomain: (a: never) => new DomainsService(prisma as never, none).list(a, CO, opts),
     company: (a: never) => new CompaniesService(prisma as never, none, none).list(a, opts),
@@ -45,7 +49,7 @@ function build() {
         values: { MAX_UPLOAD_MB: 1, ALLOWED_UPLOAD_MIME: '' },
       } as never).listPhotos(CO, { actor: a, ...opts }),
   };
-  return { prisma, lists };
+  return { prisma: fake, lists };
 }
 
 const KINDS = ['asset', 'article', 'monitoredDomain', 'company', 'upload'] as const;
@@ -82,13 +86,23 @@ it.each(['asset', 'article', 'monitoredDomain'] as const)('%s: the cursor row ca
   const { prisma, lists } = build();
   await lists[kind](client);
   const { where } = prisma[kind].findFirst.mock.calls[0]![0];
-  expect(where).toEqual({ AND: [expect.objectContaining({ companyId: CO, ...RULE }), { id: CURSOR }] });
+  expect(where).toMatchObject({ companyId: CO, ...RULE, AND: [{ id: CURSOR }] });
+});
+
+it('asset: the cursor row is held to the search terms of the list too', async () => {
+  const { prisma, lists } = build();
+  const search = { matchAssetIds: jest.fn(async () => ['a-9']) };
+  await lists.asset(client, { q: 'printer' }, search);
+  const { where } = prisma.asset.findFirst.mock.calls[0]![0] as { where: { AND: unknown[] } };
+  expect(where.AND).toHaveLength(2);
+  expect(where.AND[0]).toHaveProperty('OR');
+  expect(where.AND[1]).toEqual({ id: CURSOR });
 });
 
 it('company: the cursor row must be one of the client user\'s companies with the portal on', async () => {
   const { prisma, lists } = build();
   await lists.company(client);
   expect(prisma.company.findFirst.mock.calls[0]![0].where).toEqual({
-    AND: [{ id: { in: [CO] }, portalEnabled: true, archivedAt: null }, { id: CURSOR }],
+    id: { in: [CO] }, portalEnabled: true, archivedAt: null, AND: [{ id: CURSOR }],
   });
 });

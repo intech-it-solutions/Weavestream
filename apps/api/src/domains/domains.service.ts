@@ -163,7 +163,7 @@ export class DomainsService {
     // The place of a row the reader may not see must not decide the page.
     if (options.cursor && isClientReader(actor.role)) {
       const from = await this.prisma.monitoredDomain.findFirst({
-        where: { AND: [where, { id: options.cursor }] },
+        where: { ...where, AND: [{ id: options.cursor }] },
         select: { id: true },
       });
       if (!from) return { items: [], nextCursor: null };
