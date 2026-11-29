@@ -1060,6 +1060,20 @@ describe('asset version history: redaction (erasure)', () => {
     expect(w.versions).toHaveLength(before);
   });
 
+  it.each([
+    ['restores a live file', true],
+    ['refuses a deleted file', false],
+  ])('%s whose id an older version holds in upper case', async (_n, live) => {
+    const w = await history();
+    const entry = { uploadId: UPLOAD.toUpperCase(), filename: 'rack.pdf', mimeType: 'application/pdf', sizeBytes: 10 };
+    expect(entry.uploadId).not.toBe(UPLOAD);
+    (w.versions[0]!['fieldValues'] as Record<string, unknown>)[F_FILE] = [entry];
+    if (!live) w.liveUploads.delete(UPLOAD);
+    const restore = w.service.restoreVersion(staff, CO, w.id, 1, meta, [F_FILE]);
+    if (live) await expect(restore).resolves.toBeDefined();
+    else await expect(restore).rejects.toThrow(/"Documents" refers to something deleted/);
+  });
+
   it('refuses to restore a tag that was deleted since that version', async () => {
     const w = await history();
     (w.versions[0]!['fieldValues'] as Record<string, unknown>)[F_TAGS] = [TAG];

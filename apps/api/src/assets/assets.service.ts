@@ -680,7 +680,8 @@ function collectReferences(
   for (const v of list) {
     if (field.fieldType === 'FILE') {
       const uploadId = v && typeof v === 'object' ? (v as FileFieldEntry).uploadId : undefined;
-      if (typeof uploadId === 'string' && UUID_RE.test(uploadId)) refs.uploads.set(uploadId, field.name);
+      // Upload ids are compared in lower case: an older version may hold another case.
+      if (typeof uploadId === 'string' && UUID_RE.test(uploadId)) refs.uploads.set(uploadId.toLowerCase(), field.name);
     } else if (field.fieldType === 'TAGS') {
       // Legacy non-UUID values are dropped on read anyway (`validTagIds`).
       if (typeof v === 'string' && UUID_RE.test(v)) refs.tags.set(v, field.name);
