@@ -1345,11 +1345,11 @@ export class ArticlesService {
           companyId: input.companyId,
           // Optimistic-concurrency guard riding the WHERE clause —
           // the `update()` idiom. `revision` alone is not enough:
-          // archive, restore, move, and draft-discard revert all
-          // write the row without bumping it, so the guard pins
-          // every observed field the merge and diff above were
-          // derived from. Zero rows means the snapshot went stale;
-          // the caller re-reads instead of overwriting a newer edit.
+          // a move, and a draft discard that hides nothing, write
+          // the row without bumping it, so the guard pins every
+          // observed field the merge and diff above were derived
+          // from. Zero rows means the snapshot went stale; the
+          // caller re-reads instead of overwriting a newer edit.
           revision: bound.revision,
           archivedAt: bound.archivedAt,
           updatedAt: bound.updatedAt,
