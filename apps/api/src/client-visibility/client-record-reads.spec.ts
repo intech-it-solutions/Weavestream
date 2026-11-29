@@ -1,5 +1,6 @@
 import { NotFoundException } from '@nestjs/common';
 import { ArticlesService } from '../articles/articles.service.js';
+import { newAssetShown } from './client-visibility.js';
 import { DomainsService } from '../domains/domains.service.js';
 import { FoldersService } from '../folders/folders.service.js';
 import {
@@ -130,6 +131,46 @@ describe.each([['a client user', client], ['a role the code does not know', unkn
     expect(canReadPassword(actor, row)).toBe(true);
     expect(canReadPassword(actor, { ...row, archivedAt: new Date() })).toBe(false);
     expect(canReadPassword(actor, { ...row, visibleToClients: false })).toBe(false);
+  });
+});
+
+describe('restores that hide', () => {
+  // `updateMany` runs through the real tenant rule, like the reads.
+  const world = () => {
+    const w = build();
+    const updateMany = jest.fn(async (_: Args) => ({ count: 1 }));
+    const findFirstOrThrow = jest.fn(async (_: Args) => ({ id: ID, restrictedToUserIds: [] }));
+    Object.assign(w.prisma.password, { updateMany, findFirstOrThrow });
+    Object.assign(w.prisma.monitoredDomain, { updateMany, findFirstOrThrow });
+    return { ...w, updateMany };
+  };
+
+  it('a password', async () => {
+    const { passwords, prisma, updateMany } = world();
+    prisma.password.findFirst.mockResolvedValue({
+      id: ID, companyId: CO, archivedAt: new Date(0), visibleToClients: true, restrictedToUserIds: [],
+    });
+    // Ends at the audit log, which this world does not have.
+    await passwords.restore(staff, CO, ID, {} as never).catch(() => undefined);
+    expect(updateMany.mock.calls[0]![0]).toMatchObject({ where: { companyId: CO }, data: { visibleToClients: false } });
+  });
+
+  it('a domain', async () => {
+    const { domains, prisma, updateMany } = world();
+    // The second read asks whether the host name is free.
+    prisma.monitoredDomain.findFirst.mockResolvedValueOnce({ id: ID, companyId: CO, archivedAt: new Date(0) });
+    await domains.restore(staff, CO, ID, {} as never).catch(() => undefined);
+    expect(updateMany.mock.calls[0]![0]).toMatchObject({ where: { companyId: CO }, data: { visibleToClients: false } });
+  });
+
+  it('the passwords of an asset', async () => {
+    const { passwords } = world();
+    await expect(passwords.cascadeRestoreFromAsset(CO, ID, [new Date(0)])).resolves.toEqual({ restored: 1 });
+  });
+
+  it('the type rule of a new asset is asked for inside its company', async () => {
+    const guarded = tenantGuarded({ clientVisibilityTypeRule: { findFirst: async (_: Args) => null } }, [CO]);
+    await expect(newAssetShown(guarded as never, CO, ID)).resolves.toBe(false);
   });
 });
 

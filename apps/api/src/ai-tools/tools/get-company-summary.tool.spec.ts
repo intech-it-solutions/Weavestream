@@ -1,4 +1,5 @@
 import { NotFoundException } from '@nestjs/common';
+import { tenantGuarded } from '../../prisma/tenant-scope.testing.js';
 import { GetCompanySummaryAiTool } from './get-company-summary.tool.js';
 import type { AiToolExecutionContext } from '../tool-registry.js';
 import type { AuthedUser } from '../../common/current-user.decorator.js';
@@ -40,7 +41,7 @@ function makeTool(overrides: {
     auditLog: { count: jest.fn(async () => 44) },
   };
    
-  const tool = new GetCompanySummaryAiTool(permissions as any, prisma as any);
+  const tool = new GetCompanySummaryAiTool(permissions as any, tenantGuarded(prisma, ['c-1']) as any);
   const ctx: AiToolExecutionContext = {
     actor: {
       id: 'u-1',
