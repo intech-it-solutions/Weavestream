@@ -36,6 +36,7 @@ import type {
   FileFieldEntry,
   InitUploadInput,
   UploadAttachmentType,
+  UserRole,
 } from '@weavestream/shared';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service.js';
@@ -710,7 +711,7 @@ export class UploadsService {
     // backend stays private. `serialize()` intentionally leaves URL
     // fields null so we don't bake URLs into audit payloads or
     // background jobs that don't care.
-    const base = this.serialize(upload);
+    const base = this.scrubForRole(this.serialize(upload), actor.role);
     base.thumbnailUrl = upload.thumbnailKey
       ? this.apiUploadUrl(companyId, upload.id, { variant: 'thumb' })
       : null;
@@ -969,13 +970,9 @@ export class UploadsService {
       where: { id: uploadId, companyId },
     });
     if (!upload) throw new NotFoundException();
-    // A client user with upload rights may not delete a file they may not
-    // read. Asset uploads only: every other type deletes as it always did.
-    if (actor.role === 'CLIENT_USER' && upload.attachedToType === 'asset') {
-      await this.assertReadable(companyId, upload, actor);
-    }
+    await this.assertMayDelete(actor, companyId, upload);
     if (upload.deletedAt) {
-      return this.serialize(upload);
+      return this.scrubForRole(this.serialize(upload), actor.role);
     }
     await this.prisma.upload.updateMany({
       where: { id: upload.id, companyId },
@@ -997,7 +994,48 @@ export class UploadsService {
       after: { deletedAt: updated.deletedAt },
     });
 
-    return this.serialize(updated);
+    return this.scrubForRole(this.serialize(updated), actor.role);
+  }
+
+  /**
+   * A user may not delete a file they may not read (404, same shape as
+   * `assertReadable`):
+   *   - a CLIENT_USER, for every parent type that carries client
+   *     visibility (asset, article, password, asset field), by the exact
+   *     read rule. A client's own article upload that no article holds
+   *     yet stays deletable by them, as before;
+   *   - any non-super role, for a password's attachment: the password
+   *     allow-list holds as on the read path (L10). Archived passwords
+   *     are not filtered here, so staff can still clear their files.
+   * Uploads with no parent type delete as they always did.
+   */
+  private async assertMayDelete(
+    actor: AuthedUser,
+    companyId: string,
+    upload: {
+      id: string;
+      attachedToType: string | null;
+      attachedToId: string | null;
+      uploaderId?: string | null;
+    },
+  ): Promise<void> {
+    const type = upload.attachedToType;
+    if (actor.role === 'CLIENT_USER') {
+      if (type === 'article' && !upload.attachedToId && upload.uploaderId === actor.id) {
+        return;
+      }
+      if (type === 'asset' || type === 'article' || type === 'password' || type === 'asset_field') {
+        await this.assertReadable(companyId, upload, actor);
+      }
+      return;
+    }
+    if (type === 'password' && upload.attachedToId && actor.role !== 'SUPER_ADMIN') {
+      const row = await this.prisma.password.findFirst({
+        where: { id: upload.attachedToId, companyId },
+        select: { id: true, companyId: true, visibleToClients: true, restrictedToUserIds: true },
+      });
+      if (row && !canReadPassword(actor, row)) throw new NotFoundException();
+    }
   }
 
   /**
@@ -1024,11 +1062,9 @@ export class UploadsService {
       where: { id: uploadId, companyId },
     });
     if (!upload) throw new NotFoundException();
-    if (actor.role === 'CLIENT_USER' && upload.attachedToType === 'asset') {
-      await this.assertReadable(companyId, upload, actor);
-    }
+    await this.assertMayDelete(actor, companyId, upload);
     if (upload.deletedAt) {
-      return this.serialize(upload);
+      return this.scrubForRole(this.serialize(upload), actor.role);
     }
     let auditState: ArticleLinkState | null = null;
     if (upload.attachedToType === 'article' && upload.attachedToId == null) {
@@ -1324,7 +1360,7 @@ export class UploadsService {
     });
     if (!upload) throw new NotFoundException();
     await this.assertReadable(companyId, upload, actor);
-    return this.serialize(upload);
+    return this.scrubForRole(this.serialize(upload), actor?.role);
   }
 
   async listPhotos(
@@ -1469,10 +1505,20 @@ export class UploadsService {
           )
         : clientFiltered;
 
+    // The ownership rules above ran on the raw rows; only now is the
+    // uploader id withheld from a client reader.
     return {
-      items,
+      items: items.map((p) => this.scrubForRole(p, opts.actor?.role)),
       nextCursor: hasMore ? slice[slice.length - 1]!.id : null,
     };
+  }
+
+  /**
+   * A client reader is never told which user uploaded a file. Applied to
+   * the serialized copy only: ownership checks keep reading the raw row.
+   */
+  private scrubForRole<T extends SerializedUpload>(item: T, role?: UserRole): T {
+    return role === 'CLIENT_USER' ? { ...item, uploaderId: null } : item;
   }
 
   /**
@@ -1895,6 +1941,7 @@ export class UploadsService {
   ): Promise<void> {
     if (!attachedToType || !attachedToId) return;
 
+    const isClient = actor.role === 'CLIENT_USER';
     const reject = (): never => {
       throw new BadRequestException({
         error: 'AttachmentParentInvalid',
@@ -1915,7 +1962,12 @@ export class UploadsService {
       }
       case 'article': {
         const row = await this.prisma.article.findFirst({
-          where: { id: attachedToId, companyId },
+          where: {
+            id: attachedToId,
+            companyId,
+            // A client may only attach to what `assertReadable` lets them read.
+            ...(isClient ? { visibleToClients: true, archivedAt: null } : {}),
+          },
           select: { id: true },
         });
         if (!row) reject();
@@ -1923,7 +1975,10 @@ export class UploadsService {
       }
       case 'asset_field': {
         const row = await this.prisma.assetField.findFirst({
-          where: { id: attachedToId },
+          where: {
+            id: attachedToId,
+            ...(isClient ? { visibleToClients: true, archivedAt: null } : {}),
+          },
           select: { id: true },
         });
         if (!row) reject();
@@ -1931,7 +1986,11 @@ export class UploadsService {
       }
       case 'password': {
         const row = await this.prisma.password.findFirst({
-          where: { id: attachedToId, companyId },
+          where: {
+            id: attachedToId,
+            companyId,
+            ...(isClient ? { archivedAt: null } : {}),
+          },
           select: {
             id: true,
             companyId: true,

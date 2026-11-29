@@ -26,6 +26,11 @@ function makeService(
   backupOk: boolean,
   opts: { session?: Record<string, unknown> | null; sso?: Record<string, unknown> } = {},
 ) {
+  const mfa = {
+    decryptSecret: jest.fn().mockReturnValue('secret'),
+    encryptSecret: jest.fn().mockReturnValue('v2:resealed'),
+    verify: jest.fn().mockResolvedValue('invalid'),
+  };
   const prisma = {
     user: {
       findUnique: jest.fn().mockResolvedValue({
@@ -35,6 +40,7 @@ function makeService(
         mfaEnforcementCompletedAt: new Date(),
       }),
       update: jest.fn().mockResolvedValue({ id: USER.id }),
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
     },
     session: {
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
@@ -69,7 +75,7 @@ function makeService(
     prisma as never,
     { verify: jest.fn(), hash: jest.fn() } as never,
     { issueAccessToken: jest.fn(), mintRefreshToken: jest.fn() } as never,
-    { decryptSecret: jest.fn().mockReturnValue('secret'), verify: jest.fn().mockReturnValue(false) } as never,
+    mfa as never,
     backupCodes as never,
     lockout as never,
     { clear: jest.fn().mockResolvedValue(undefined) } as never,
@@ -78,7 +84,7 @@ function makeService(
     {} as never,
     fakeSsoConfig(opts.sso),
   );
-  return { svc, prisma, audit, backupCodes, lockout };
+  return { svc, prisma, audit, backupCodes, lockout, mfa };
 }
 
 describe('AuthService.verifyMfa backup codes', () => {
@@ -191,13 +197,103 @@ describe('AuthService.verifyMfa session binding', () => {
     ['another user\'s session', { ...live, userId: 'u-2' }, {}],
     ['a password session after SSO-only mode was switched on', live, { SSO_LOCAL_LOGIN: false }],
   ])('refuses %s before touching MFA state', async (_n, session, sso) => {
-    const { svc, prisma, backupCodes } = makeService(true, { session, sso });
+    const { svc, prisma, backupCodes, mfa } = makeService(true, { session, sso });
     await expect(svc.verifyMfa(USER, 'backup', '127.0.0.1', 'jest')).rejects.toBeInstanceOf(
       UnauthorizedException,
     );
     expect(backupCodes.consume).not.toHaveBeenCalled();
     expect(prisma.user.update).not.toHaveBeenCalled();
     expect(prisma.session.updateMany).not.toHaveBeenCalled();
+    // A dead session must not spend a single-use code either.
+    expect(mfa.verify).not.toHaveBeenCalled();
+  });
+});
+
+describe('AuthService.verifyMfa TOTP single use and secret format', () => {
+  it('verifies the code against the user id and the user-bound decrypt', async () => {
+    const { svc, mfa } = makeService(false);
+    mfa.verify.mockResolvedValueOnce('ok');
+    await svc.verifyMfa(USER, '123456', '127.0.0.1', 'jest');
+    expect(mfa.decryptSecret).toHaveBeenCalledWith('encrypted', USER.id);
+    expect(mfa.verify).toHaveBeenCalledWith(USER.id, '123456', 'secret');
+  });
+
+  it('a TOTP that verify reports as invalid is refused and counts as a failure', async () => {
+    const { svc, lockout, audit, prisma } = makeService(false);
+    // default mfa.verify result: 'invalid'
+    await expect(
+      svc.verifyMfa(USER, '123456', '127.0.0.1', 'jest'),
+    ).rejects.toMatchObject({ message: 'Invalid MFA code' });
+    expect(lockout.recordMfaFailure).toHaveBeenCalledWith(USER.id);
+    expect(audit.log).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'auth.mfa.verify.failure' }),
+    );
+    expect(prisma.session.updateMany).not.toHaveBeenCalled();
+  });
+
+  describe.each([
+    ['sign-in', new Date()],
+    ['first enrolment', null],
+  ])('a replayed code at %s', (_label, completedAt) => {
+    async function replay() {
+      // Backup code consume would SUCCEED if reached: proves it is not.
+      const built = makeService(true);
+      built.prisma.user.findUnique.mockResolvedValue({
+        id: USER.id,
+        mfaSecretEncrypted: 'encrypted',
+        mfaEnforcementCompletedAt: completedAt,
+      });
+      built.mfa.verify.mockResolvedValueOnce('replayed');
+      const err = await built.svc
+        .verifyMfa(USER, '123456', '127.0.0.1', 'jest')
+        .catch((e: unknown) => e);
+      return { ...built, err };
+    }
+
+    it('is refused with a distinct 401 message', async () => {
+      const { err } = await replay();
+      expect(err).toBeInstanceOf(UnauthorizedException);
+      expect((err as UnauthorizedException).message).toBe(
+        'That code was already used. Wait for the next one.',
+      );
+    });
+
+    it('is not counted as a failure and clears nothing', async () => {
+      const { lockout } = await replay();
+      expect(lockout.recordMfaFailure).not.toHaveBeenCalled();
+      expect(lockout.clearMfaFailures).not.toHaveBeenCalled();
+    });
+
+    it('never falls back to a backup code and never unlocks the session', async () => {
+      const { backupCodes, prisma } = await replay();
+      expect(backupCodes.consume).not.toHaveBeenCalled();
+      expect(backupCodes.replaceForUser).not.toHaveBeenCalled();
+      expect(prisma.session.updateMany).not.toHaveBeenCalled();
+      expect(prisma.user.update).not.toHaveBeenCalled();
+    });
+
+    it('writes an audit row that is not the failure action the alert counts', async () => {
+      const { audit } = await replay();
+      const actions = audit.log.mock.calls.map((c) => c[0].action);
+      expect(actions).toEqual(['auth.mfa.verify.replayed']);
+      expect(audit.log.mock.calls[0]![0].entityId).toBe(USER.id);
+      expect(JSON.stringify(audit.log.mock.calls)).not.toContain('123456');
+    });
+  });
+
+  it('a Redis failure while consuming the step fails the verify (no session unlock)', async () => {
+    const { svc, mfa, prisma } = makeService(false);
+    mfa.verify.mockRejectedValueOnce(new Error('redis down'));
+    await expect(svc.verifyMfa(USER, '123456', '127.0.0.1', 'jest')).rejects.toThrow('redis down');
+    expect(prisma.session.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('never rewrites the stored MFA secret on verify (rollback safety)', async () => {
+    const { svc, mfa, prisma } = makeService(false);
+    mfa.verify.mockResolvedValueOnce('ok');
+    await svc.verifyMfa(USER, '123456', '127.0.0.1', 'jest');
+    expect(mfa.encryptSecret).not.toHaveBeenCalled();
+    expect(prisma.user.updateMany).not.toHaveBeenCalled();
   });
 });
 
@@ -846,7 +942,7 @@ function makeInviteService(
     apiKey: { updateMany: jest.Mock };
     mcpConnection: { findMany: jest.Mock; updateMany: jest.Mock };
     oAuthArtifact: { deleteMany: jest.Mock };
-    session: { create: jest.Mock };
+    session: { create: jest.Mock; updateMany: jest.Mock };
     $queryRaw: jest.Mock;
     $transaction: jest.Mock;
   } = {
@@ -865,7 +961,10 @@ function makeInviteService(
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
     },
     oAuthArtifact: { deleteMany: jest.fn().mockResolvedValue({ count: 3 }) },
-    session: { create: jest.fn().mockResolvedValue({ id: 's-new' }) },
+    session: {
+      create: jest.fn().mockResolvedValue({ id: 's-new' }),
+      updateMany: jest.fn().mockResolvedValue({ count: 2 }),
+    },
     // The user-row lock taken before the token is consumed: one row means
     // the user exists.
     $queryRaw: jest.fn().mockResolvedValue([{ id: 'locked' }]),
@@ -921,6 +1020,36 @@ describe('AuthService.acceptInvite', () => {
     expect(audit.log).toHaveBeenCalledWith(
       expect.objectContaining({ action: 'user.invite.accepted' }),
     );
+  });
+
+  it('revokes every existing session of the user inside the locked transaction, before the new session is minted', async () => {
+    const { svc, prisma, audit } = makeInviteService();
+
+    await svc.acceptInvite('tok', 'new-password', '1.2.3.4', 'jest');
+
+    expect(prisma.session.updateMany).toHaveBeenCalledTimes(1);
+    expect(prisma.session.updateMany).toHaveBeenCalledWith({
+      where: { userId: 'u-1', revokedAt: null },
+      data: { revokedAt: expect.any(Date) },
+    });
+    const revokeAt = prisma.session.updateMany.mock.invocationCallOrder[0]!;
+    // Inside the transaction, after the user-row lock...
+    expect(revokeAt).toBeGreaterThan(prisma.$queryRaw.mock.invocationCallOrder[0]!);
+    // ...and strictly before the session this call mints, which must survive.
+    expect(revokeAt).toBeLessThan(prisma.session.create.mock.invocationCallOrder[0]!);
+    expect(prisma.session.create).toHaveBeenCalledTimes(1);
+    expect(audit.log).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'user.invite.accepted',
+        after: expect.objectContaining({ sessionId: 's-new', sessionsRevoked: 2 }),
+      }),
+    );
+  });
+
+  it('does not revoke sessions when the token consume loses the race', async () => {
+    const { svc, prisma } = makeInviteService({ consumeCount: 0 });
+    await svc.acceptInvite('tok', 'new-password', '1.2.3.4', 'jest').catch(() => undefined);
+    expect(prisma.session.updateMany).not.toHaveBeenCalled();
   });
 
   it('revokes the user\'s AI connections with their keys, in the same transaction', async () => {

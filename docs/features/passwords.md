@@ -220,6 +220,10 @@ Passwords with an expiry date appear in the **Expirations** dashboard (`/admin/e
 
 Credentials are organised into a hierarchical **folder tree** per tenant. Folders can be nested to any depth.
 
+### Folders in the client portal
+
+A client user sees only the folders that hold at least one credential they can see (visible to clients, not archived), plus the parent folders needed to reach them. Other folder names are not served. Staff see every folder. A credential's attachments follow the credential's internal access list for every role except super admin, including deleting a file.
+
 ### Folder Settings
 
 Each folder has a settings dialog (gear icon next to the folder name in the sidebar) that lets you:

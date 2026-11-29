@@ -1,5 +1,6 @@
 import { Prisma } from '@prisma/client';
 import { IpamService } from './ipam.service.js';
+import { IpamController } from './ipam.controller.js';
 import type { AuthedUser } from '../common/current-user.decorator.js';
 import { FULL_PASSWORD_ACCESS } from '../passwords/password-access-policy.js';
 
@@ -123,5 +124,87 @@ describe('IPAM occupants: hidden IP_ADDRESS fields are filtered in SQL for clien
     const { service, queries } = build();
     await service.listOccupants(CO, '10.0.0.0/24');
     expect(queries[0]).not.toMatch(/visible_to_clients/);
+  });
+});
+
+describe('IPAM hides staff-only detail from client users (M4)', () => {
+  const STAFF_ID = '00000000-0000-4000-8000-0000000000d1';
+  const reservation = {
+    id: '00000000-0000-4000-8000-0000000000f1',
+    companyId: CO,
+    subnetId: SUBNET,
+    ipAddress: '10.0.0.9',
+    label: 'Printer',
+    notes: 'Internal: admin password is on the label',
+    createdBy: STAFF_ID,
+    updatedBy: STAFF_ID,
+    createdAt: new Date(0),
+    updatedAt: new Date(0),
+  };
+  const provenanceRow = { marker: 'sync-record' };
+
+  function seeded() {
+    const built = build();
+    const { prisma } = built;
+    const withStaff = { ...subnetRow, createdBy: STAFF_ID, updatedBy: STAFF_ID };
+    prisma.subnet.findMany.mockResolvedValue([withStaff]);
+    prisma.subnet.findFirst.mockResolvedValue(withStaff);
+    prisma.ipReservation.findMany.mockResolvedValue([reservation]);
+    prisma.ipReservation.groupBy.mockResolvedValue([{ subnetId: SUBNET, _count: 1 }]);
+    prisma.integrationSyncRecord.findMany.mockResolvedValue([provenanceRow]);
+    return built;
+  }
+
+  it('detail: a client gets reservations without notes or staff ids, and no provenance', async () => {
+    const { service, prisma } = seeded();
+    const detail = await service.getSubnetDetail(client, CO, SUBNET);
+    expect(detail.reservations).toHaveLength(1);
+    expect(detail.reservations[0]).toMatchObject({
+      ipAddress: '10.0.0.9',
+      label: 'Printer',
+      notes: null,
+      createdBy: null,
+      updatedBy: null,
+    });
+    expect(detail.subnet).toMatchObject({ createdBy: null, updatedBy: null });
+    expect(detail.provenance).toEqual([]);
+    expect(prisma.integrationSyncRecord.findMany).not.toHaveBeenCalled();
+  });
+
+  it('detail: staff responses are unchanged', async () => {
+    const { service, prisma } = seeded();
+    const detail = await service.getSubnetDetail(staff, CO, SUBNET);
+    expect(detail.reservations[0]).toMatchObject({
+      notes: reservation.notes,
+      createdBy: STAFF_ID,
+    });
+    expect(detail.subnet).toMatchObject({ createdBy: STAFF_ID });
+    expect(prisma.integrationSyncRecord.findMany).toHaveBeenCalledTimes(1);
+  });
+
+  it('GET :id/reservations (controller): a client gets stripped rows, staff the full rows', async () => {
+    const { service } = seeded();
+    const controller = new IpamController(service);
+    const clientRows = await controller.listReservations(client, CO, SUBNET);
+    expect(clientRows).toHaveLength(1);
+    expect(clientRows[0]).toMatchObject({
+      ipAddress: '10.0.0.9',
+      label: 'Printer',
+      notes: null,
+      createdBy: null,
+      updatedBy: null,
+    });
+    expect(JSON.stringify(clientRows)).not.toContain(STAFF_ID);
+    expect(JSON.stringify(clientRows)).not.toContain('admin password');
+    const staffRows = await controller.listReservations(staff, CO, SUBNET);
+    expect(staffRows[0]).toMatchObject({ notes: reservation.notes, createdBy: STAFF_ID });
+  });
+
+  it('list: a client gets subnet rows without staff ids; staff keep them', async () => {
+    const { service } = seeded();
+    const [c] = await service.listSubnetsWithUtilization(client, CO, {});
+    expect(c).toMatchObject({ name: 'LAN', createdBy: null, updatedBy: null });
+    const [s] = await service.listSubnetsWithUtilization(staff, CO, {});
+    expect(s).toMatchObject({ createdBy: STAFF_ID, updatedBy: STAFF_ID });
   });
 });

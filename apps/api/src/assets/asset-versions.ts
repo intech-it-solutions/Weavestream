@@ -339,6 +339,8 @@ export function reasonForClient(reason: string | null): string | null {
 }
 
 const IDENTITY_TOKENS = new Set<string>(['name', 'externalId', 'externalSource']);
+/** The integration link: staff-only, so a client reader never sees it named or valued. */
+const INTEGRATION_TOKENS = new Set<string>(['externalId', 'externalSource']);
 
 /**
  * List row for `role`: `changedFields` is filtered to readable fields so a
@@ -358,7 +360,9 @@ export function projectVersionSummary(
   const fullyRedacted = row.redactedAt !== null && row.redactedFields.length === 0;
   return {
     version: row.version,
-    changedFields: row.changedFields.filter((c) => IDENTITY_TOKENS.has(c) || readable.has(c)),
+    changedFields: row.changedFields.filter(
+      (c) => (IDENTITY_TOKENS.has(c) && !(client && INTEGRATION_TOKENS.has(c))) || readable.has(c),
+    ),
     changedBy: client ? null : row.changedBy,
     changedByName: client || !row.changedBy ? null : (nameByUserId.get(row.changedBy) ?? null),
     changeReason: client ? reasonForClient(row.changeReason) : row.changeReason,
@@ -403,8 +407,9 @@ export function projectVersionDetail(
 ) {
   return {
     ...projectVersionSummary(row, fields, role, nameByUserId),
-    externalId: row.externalId,
-    externalSource: row.externalSource,
+    // The integration link is staff-only: a client reader gets null.
+    externalId: role === 'CLIENT_USER' ? null : row.externalId,
+    externalSource: role === 'CLIENT_USER' ? null : row.externalSource,
     ...projectVersionState(row, fields, role),
     previous: previous ? projectVersionState(previous, fields, role) : null,
   };

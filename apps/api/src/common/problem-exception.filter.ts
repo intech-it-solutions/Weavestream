@@ -44,13 +44,15 @@ const STATUS_TITLES: Record<number, string> = {
 };
 
 /**
- * Redacts every `/public/password-links/<x>` path occurrence inside free
- * text. The redactor works on one path, so it is applied to each
+ * Redacts every token-bearing path occurrence (`/public/password-links/<x>`,
+ * `/auth/invite/<x>`, `/setup/<x>`) inside free text. The redactor works on one path, so it is applied to each
  * whitespace-delimited word that contains the prefix.
  */
 function redactText<T extends string | undefined>(text: T): T {
-  if (typeof text !== 'string' || !/password-links/i.test(text)) return text;
-  return text.replace(/\S*password-links\S*/gi, (word) => {
+  if (typeof text !== 'string' || !/password-links|auth\/+invite|\/setup/i.test(text)) {
+    return text;
+  }
+  return text.replace(/\S*(?:password-links|auth\/+invite|\/setup)\S*/gi, (word) => {
     // Keep surrounding punctuation (quotes, brackets) out of the path.
     const m = /^([^/%]*?)((?:\/|%2f).*?)([)\]}"'.,;:]*)$/i.exec(word);
     if (!m) return redactPublicLinkPath(word);

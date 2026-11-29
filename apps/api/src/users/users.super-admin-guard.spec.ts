@@ -52,6 +52,7 @@ function build(target: Record<string, unknown>, otherActiveSuperAdmins = 1) {
       count: jest.Mock;
     };
     session: { updateMany: jest.Mock };
+    membership: { updateMany: jest.Mock };
     userMfaBackupCode: { deleteMany: jest.Mock };
     apiKey: { updateMany: jest.Mock };
     mcpConnection: { findMany: jest.Mock; updateMany: jest.Mock };
@@ -70,6 +71,7 @@ function build(target: Record<string, unknown>, otherActiveSuperAdmins = 1) {
       count: jest.fn().mockResolvedValue(otherActiveSuperAdmins),
     },
     session: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
+    membership: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
     userMfaBackupCode: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
     apiKey: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
     mcpConnection: {
@@ -90,7 +92,7 @@ function build(target: Record<string, unknown>, otherActiveSuperAdmins = 1) {
     }),
   };
   const svc = new UsersService(prisma as never, audit as never, cache as never, tokens as never);
-  return { svc, prisma, tokens, audit };
+  return { svc, prisma, tokens, audit, cache };
 }
 
 describe('H1: a non-SUPER_ADMIN cannot act on a SUPER_ADMIN', () => {
@@ -308,6 +310,50 @@ describe('H1: re-issue and MFA reset judge the target under its row lock', () =>
     expect([...order].sort((a, b) => a - b)).toEqual(order);
   });
 
+  it('reissueInvite revokes the user\'s sessions with their keys, before issuing the link', async () => {
+    const { svc, prisma, tokens, audit } = build(userRow({ role: 'CLIENT_USER' }));
+    prisma.session.updateMany.mockResolvedValue({ count: 3 });
+    await svc.reissueInvite(OPERATOR_ACTOR, 'target-1', META);
+    expect(prisma.session.updateMany).toHaveBeenCalledWith({
+      where: { userId: 'target-1', revokedAt: null },
+      data: { revokedAt: expect.any(Date) },
+    });
+    expect(prisma.session.updateMany.mock.invocationCallOrder[0]!).toBeLessThan(
+      tokens.issue.mock.invocationCallOrder[0]!,
+    );
+    expect(audit.log).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'user.invite.created',
+        after: expect.objectContaining({ sessionsRevoked: 3 }),
+      }),
+    );
+  });
+
+  it('reissueInvite on someone else revokes every session of theirs (the actor session is not spared)', async () => {
+    const { svc, prisma } = build(userRow({ role: 'CLIENT_USER' }));
+    await svc.reissueInvite(OPERATOR_ACTOR, 'target-1', META);
+    expect(prisma.session.updateMany).toHaveBeenCalledWith({
+      where: { userId: 'target-1', revokedAt: null },
+      data: { revokedAt: expect.any(Date) },
+    });
+  });
+
+  it('reissueInvite on yourself keeps the session you are using, like me.service does', async () => {
+    const { svc, prisma, audit } = build(userRow({ id: 'actor-1', role: 'CLIENT_USER' }));
+    prisma.session.updateMany.mockResolvedValue({ count: 2 });
+    await svc.reissueInvite(OPERATOR_ACTOR, 'actor-1', META);
+    expect(prisma.session.updateMany).toHaveBeenCalledWith({
+      where: { userId: 'actor-1', revokedAt: null, id: { not: OPERATOR_ACTOR.sessionId } },
+      data: { revokedAt: expect.any(Date) },
+    });
+    expect(audit.log).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'user.invite.created',
+        after: expect.objectContaining({ sessionsRevoked: 2 }),
+      }),
+    );
+  });
+
   it('reissueInvite 404s without issuing when the locked row is gone', async () => {
     const { svc, prisma, tokens } = build(userRow({ role: 'CLIENT_USER' }));
     prisma.$queryRaw.mockResolvedValue([]);
@@ -355,5 +401,57 @@ describe('H1: re-issue and MFA reset judge the target under its row lock', () =>
     prisma.$queryRaw.mockResolvedValue([]);
     await expect(svc.resetMfa(OPERATOR_ACTOR, 'target-1', META)).rejects.toThrow('Not Found');
     expect(prisma.user.update).not.toHaveBeenCalled();
+  });
+});
+
+describe('L9: a CLIENT_USER never keeps a FULL membership', () => {
+  // CLIENT_USER memberships are READONLY by product rule: MembershipsService
+  // and UsersService.create both refuse FULL for a client user, because FULL
+  // satisfies every write permission (asset.write, article.write, ...).
+  const OPERATOR_ROW = userRow({ role: 'OPERATOR', globalAccess: 'FULL' });
+
+  it('downgrades every FULL membership to READONLY when the role becomes CLIENT_USER', async () => {
+    const { svc, prisma, audit } = build(OPERATOR_ROW);
+    prisma.membership.updateMany.mockResolvedValue({ count: 2 });
+    await svc.update(SUPER_ACTOR, 'target-1', { role: 'CLIENT_USER' }, META);
+
+    expect(prisma.membership.updateMany).toHaveBeenCalledTimes(1);
+    expect(prisma.membership.updateMany).toHaveBeenCalledWith({
+      where: { userId: 'target-1', role: 'FULL' },
+      data: { role: 'READONLY' },
+    });
+    // Inside the transaction, under the user-row lock, with the role write.
+    const lockAt = prisma.$queryRaw.mock.invocationCallOrder.at(-1)!;
+    expect(prisma.membership.updateMany.mock.invocationCallOrder[0]!).toBeGreaterThan(lockAt);
+    expect(prisma.membership.updateMany.mock.invocationCallOrder[0]!).toBeGreaterThan(
+      prisma.user.update.mock.invocationCallOrder[0]!,
+    );
+    expect(audit.log).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'user.role.change',
+        before: { role: 'OPERATOR' },
+        after: { role: 'CLIENT_USER', membershipsDowngraded: 2 },
+      }),
+    );
+  });
+
+  it('leaves memberships alone for a role change to anything other than CLIENT_USER', async () => {
+    const { svc, prisma } = build(userRow({ role: 'CLIENT_USER' }));
+    await svc.update(SUPER_ACTOR, 'target-1', { role: 'CONTRACTOR' }, META);
+    expect(prisma.membership.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('does not touch memberships when the role is unchanged', async () => {
+    const { svc, prisma } = build(userRow({ role: 'CLIENT_USER' }));
+    await svc.update(SUPER_ACTOR, 'target-1', { role: 'CLIENT_USER', name: 'N' }, META);
+    await svc.update(SUPER_ACTOR, 'target-1', { name: 'N2' }, META);
+    expect(prisma.membership.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('the downgrade busts the membership cache like any authority change', async () => {
+    const built = build(OPERATOR_ROW);
+    await built.svc.update(SUPER_ACTOR, 'target-1', { role: 'CLIENT_USER' }, META);
+    expect(built.prisma.membership.updateMany).toHaveBeenCalled();
+    expect(built.cache.invalidate).toHaveBeenCalledWith('target-1');
   });
 });

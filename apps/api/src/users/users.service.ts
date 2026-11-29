@@ -323,6 +323,7 @@ export class UsersService {
       isActivation,
       authorityChanged,
       revoked,
+      membershipsDowngraded,
     } = await this.prisma.$transaction(async (tx) => {
       // A role or activity change can remove an active SUPER_ADMIN. Join the
       // roster queue first (before the row lock, so lock order is fixed).
@@ -473,6 +474,21 @@ export class UsersService {
         select: ADMIN_USER_SELECT,
       });
 
+      // CLIENT_USER memberships are READONLY by product rule (MembershipsService
+      // and `create` both refuse FULL for a client user): FULL satisfies every
+      // write permission, and a client user is meant to see `visibleToClients`
+      // data only. A role change must not smuggle a FULL membership past that
+      // rule, so downgrade it here, under the same lock as the role write.
+      const membershipsDowngraded =
+        isRoleChange && input.role === 'CLIENT_USER'
+          ? (
+              await tx.membership.updateMany({
+                where: { userId: id, role: 'FULL' },
+                data: { role: 'READONLY' },
+              })
+            ).count
+          : 0;
+
       if (isDeactivation) {
         // Sign the user out everywhere.
         await tx.session.updateMany({
@@ -513,6 +529,7 @@ export class UsersService {
         isActivation,
         authorityChanged,
         revoked,
+        membershipsDowngraded,
       };
     });
 
@@ -532,7 +549,11 @@ export class UsersService {
         ip: meta.ip,
         userAgent: meta.userAgent,
         before: { role: before.role },
-        after: { role: updated.role },
+        // By reference: a count only. Present only when memberships changed.
+        after: {
+          role: updated.role,
+          ...(membershipsDowngraded > 0 ? { membershipsDowngraded } : {}),
+        },
       });
     }
     if (isDeactivation) {
@@ -614,8 +635,12 @@ export class UsersService {
     // check and the token write, leaving a live setup link on a super admin
     // that a non-super-admin issued. The promotion takes the same lock and
     // voids open links, so whichever commits second sees the other.
-    const { apiKeys: apiKeysRevoked, mcpConnections: mcpConnectionsRevoked, invite } =
-      await this.prisma.$transaction(async (tx) => {
+    const {
+      apiKeys: apiKeysRevoked,
+      mcpConnections: mcpConnectionsRevoked,
+      sessionsRevoked,
+      invite,
+    } = await this.prisma.$transaction(async (tx) => {
         if (!(await lockUserForAuthorityChange(tx, id))) throw new NotFoundException();
         const user = await tx.user.findUnique({ where: { id } });
         if (!user) throw new NotFoundException();
@@ -629,8 +654,21 @@ export class UsersService {
         // leave the account more locked down, never with a fresh link and live
         // keys.
         const revoked = await revokeDelegatedAccessForUser(tx, id);
+        // Sessions too, for the same reason: a session opened with the lost
+        // or compromised password would otherwise outlive the re-invite.
+        // When an admin re-invites THEMSELVES, keep the session they are
+        // using (the same rule `MeService` applies to its own revocations),
+        // or the request that just succeeded would sign them out.
+        const sessions = await tx.session.updateMany({
+          where: {
+            userId: id,
+            revokedAt: null,
+            ...(id === actor.id ? { id: { not: actor.sessionId } } : {}),
+          },
+          data: { revokedAt: new Date() },
+        });
         const invite = await this.setupTokens.issue(id, actor.id, tx);
-        return { ...revoked, invite };
+        return { ...revoked, sessionsRevoked: sessions.count, invite };
       });
 
     await this.audit.log({
@@ -641,7 +679,12 @@ export class UsersService {
       ip: meta.ip,
       userAgent: meta.userAgent,
       before: null,
-      after: { expiresAt: invite.expiresAt.toISOString(), apiKeysRevoked, mcpConnectionsRevoked },
+      after: {
+        expiresAt: invite.expiresAt.toISOString(),
+        apiKeysRevoked,
+        mcpConnectionsRevoked,
+        sessionsRevoked,
+      },
     });
 
     return { setupUrl: invite.url, expiresAt: invite.expiresAt };

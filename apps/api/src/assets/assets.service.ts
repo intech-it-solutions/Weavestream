@@ -684,7 +684,9 @@ export class AssetsService {
     await this.hydrateAssetReferences(companyId, serialized);
     await this.hydrateTagFields(serialized);
     await this.hydrateActors(serialized);
-    await this.hydrateSyncMetadata(companyId, serialized);
+    // Integration metadata is staff-only: a client reader's rows keep the
+    // empty defaults and no sync lookup is made.
+    if (actor.role !== 'CLIENT_USER') await this.hydrateSyncMetadata(companyId, serialized);
     return {
       items: serialized,
       nextCursor: hasMore ? slice[slice.length - 1]!.id : null,
@@ -918,16 +920,19 @@ export class AssetsService {
     await this.hydrateAssetReferences(companyId, [serialized]);
     await this.hydrateTagFields([serialized]);
     await this.hydrateActors([serialized]);
-    await this.hydrateSyncMetadata(companyId, [serialized]);
-    serialized.provenance = await readTargetProvenance(this.prisma, {
-      companyId,
-      targetKind: 'asset',
-      targetId: id,
-    });
+    // Sync sources, synced field ids (hidden fields included) and
+    // provenance name integrations and their ids: staff-only. A client
+    // reader keeps the empty defaults and no lookup is made.
     // Sections carry MSP-internal posture (admin roles, 2SV, alerts,
     // licences) with no per-row client visibility, so client users never
     // receive them, even on an asset they can read.
     if (actor.role !== 'CLIENT_USER') {
+      await this.hydrateSyncMetadata(companyId, [serialized]);
+      serialized.provenance = await readTargetProvenance(this.prisma, {
+        companyId,
+        targetKind: 'asset',
+        targetId: id,
+      });
       serialized.integrationSections = await this.readIntegrationSections(companyId, id);
     }
     return serialized;
@@ -4037,6 +4042,9 @@ export class AssetsService {
     rows: AssetFieldValue[],
     role: UserRole,
   ): SerializedAsset {
+    // Integration identity and staff ids are staff-only; the keys stay
+    // present as null so client types hold.
+    const staff = role !== 'CLIENT_USER';
     const visibleFields = fieldsVisibleTo(layout.fields, role);
     const fieldById = new Map(visibleFields.map((f) => [f.id, f]));
     const fieldValues: Record<string, unknown> = {};
@@ -4054,11 +4062,11 @@ export class AssetsService {
       layoutIcon: layout.icon,
       layoutColor: layout.color,
       name: asset.name,
-      externalId: asset.externalId,
-      externalSource: asset.externalSource,
+      externalId: staff ? asset.externalId : null,
+      externalSource: staff ? asset.externalSource : null,
       archivedAt: asset.archivedAt,
-      createdBy: asset.createdBy,
-      updatedBy: asset.updatedBy,
+      createdBy: staff ? asset.createdBy : null,
+      updatedBy: staff ? asset.updatedBy : null,
       createdByUser: null,
       updatedByUser: null,
       createdAt: asset.createdAt,

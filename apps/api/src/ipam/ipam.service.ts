@@ -120,6 +120,14 @@ export interface SubnetDetail {
   provenance: IntegrationTargetProvenance[];
 }
 
+/** M4: staff user ids are not served to client readers (null, key kept). */
+function stripStaffIds<T extends { createdBy: string | null; updatedBy: string | null }>(
+  row: T,
+  isClient: boolean,
+): T {
+  return isClient ? { ...row, createdBy: null, updatedBy: null } : row;
+}
+
 @Injectable()
 export class IpamService {
   private readonly logger = new Logger(IpamService.name);
@@ -164,16 +172,25 @@ export class IpamService {
     companyId: string,
     id: string,
   ): Promise<SubnetDetail> {
-    const subnet = await this.getSubnetById(actor, companyId, id);
-    const [occupants, reservations] = await Promise.all([
+    const isClient = actor.role === 'CLIENT_USER';
+    const subnet = stripStaffIds(
+      await this.getSubnetById(actor, companyId, id),
+      isClient,
+    );
+    const [occupants, rawReservations] = await Promise.all([
       this.listOccupants(companyId, subnet.cidr, {
-        clientVisibleOnly: actor.role === 'CLIENT_USER',
+        clientVisibleOnly: isClient,
       }),
       this.prisma.ipReservation.findMany({
         where: { subnetId: id, companyId },
         orderBy: { ipAddress: 'asc' },
       }),
     ]);
+    // M4: a client reader keeps address and label but not the staff notes
+    // or the staff ids. Keys stay present as null.
+    const reservations = isClient
+      ? rawReservations.map((r) => ({ ...stripStaffIds(r, true), notes: null }))
+      : rawReservations;
 
     const occupantIps = occupants.map((o) => o.ip);
     const reservationIps = reservations.map((r) => r.ipAddress);
@@ -194,11 +211,15 @@ export class IpamService {
       if (entries.length > 1) conflicts.push({ ip, entries });
     }
 
-    const provenance = await readTargetProvenance(this.prisma, {
-      companyId,
-      targetKind: 'subnet',
-      targetId: id,
-    });
+    // M4: where a record came from (integration ids and names) is staff
+    // information; a client reader gets an empty list.
+    const provenance = isClient
+      ? []
+      : await readTargetProvenance(this.prisma, {
+          companyId,
+          targetKind: 'subnet',
+          targetId: id,
+        });
     return { subnet, utilization, occupants, reservations, conflicts, provenance };
   }
 
@@ -342,7 +363,11 @@ export class IpamService {
           if (count > 1) conflictCount++;
         }
 
-        return { ...subnet, utilization, conflictCount };
+        return {
+          ...stripStaffIds(subnet, actor.role === 'CLIENT_USER'),
+          utilization,
+          conflictCount,
+        };
       }),
     );
 

@@ -333,6 +333,21 @@ describe('UploadsService H3 (a): a file removed from a hidden FILE field', () =>
       expect(prisma.upload.updateMany).toHaveBeenCalledTimes(2);
     });
 
+    it('lists a client\'s own unlinked asset upload with the uploader id withheld', async () => {
+      // Ownership reads the raw row; only the served copy is scrubbed.
+      const { service } = build([
+        upload({ id: 'u1', attachedToId: null, uploaderId: 'client-1' }),
+        upload({ id: 'u2', attachedToId: null, uploaderId: 'staff-1' }),
+      ], []);
+      const out = await service.listAttachments(CO, {
+        attachedToType: 'asset',
+        attachedToId: 'asset-1',
+        actor: clientActor,
+      });
+      expect(out.items.map((i) => i.id)).toEqual(['u1']);
+      expect(out.items[0]!.uploaderId).toBeNull();
+    });
+
     it('keeps restore and restore-info SUPER_ADMIN-only, so a client cannot reach them', async () => {
       const { service } = build([upload({ id: 'u1' })], []);
       await expect(service.restore(clientActor, CO, 'u1', meta)).rejects.toThrow('SUPER_ADMIN');

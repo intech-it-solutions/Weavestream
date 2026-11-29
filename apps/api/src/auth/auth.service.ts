@@ -12,7 +12,7 @@ import type { UiTheme, UiAccent } from '@weavestream/shared';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { PasswordService } from './password.service.js';
 import { TokenService } from './token.service.js';
-import { MfaService } from './mfa.service.js';
+import { MfaService, TOTP_ALREADY_USED_MESSAGE } from './mfa.service.js';
 import { MfaBackupCodeService } from './mfa-backup-code.service.js';
 import { LockoutService } from './lockout.service.js';
 import { StepUpService } from './step-up/step-up.service.js';
@@ -310,11 +310,11 @@ export class AuthService {
     let secret: string;
     let isFresh: boolean;
     if (existing?.mfaSecretEncrypted) {
-      secret = this.mfa.decryptSecret(existing.mfaSecretEncrypted);
+      secret = this.mfa.decryptSecret(existing.mfaSecretEncrypted, user.id);
       isFresh = false;
     } else {
       secret = this.mfa.generateSecret();
-      const encrypted = this.mfa.encryptSecret(secret);
+      const encrypted = this.mfa.encryptSecret(secret, user.id);
       await this.prisma.user.update({
         where: { id: user.id },
         data: { mfaSecretEncrypted: encrypted },
@@ -387,8 +387,28 @@ export class AuthService {
     }
 
     const firstTime = row.mfaEnforcementCompletedAt === null;
-    const secret = this.mfa.decryptSecret(row.mfaSecretEncrypted);
-    const totpOk = this.mfa.verify(token, secret);
+    const secret = this.mfa.decryptSecret(row.mfaSecretEncrypted, user.id);
+    const totp = await this.mfa.verify(user.id, token, secret);
+    if (totp === 'replayed') {
+      // A valid code presented a second time is not a guess: refuse it with
+      // its own message, do NOT count it (the user did nothing wrong, and a
+      // lockout here would punish a double-submit), do NOT try it as a
+      // backup code, and clear/unlock nothing. The audit row uses its own
+      // action so the repeated-failure alert, which counts
+      // `auth.mfa.verify.failure`, never sees it.
+      await this.audit.log({
+        actorId: user.id,
+        action: 'auth.mfa.verify.replayed',
+        entityType: 'User',
+        entityId: user.id,
+        ip,
+        userAgent,
+        before: null,
+        after: { sessionId: user.sessionId },
+      });
+      throw new UnauthorizedException(TOTP_ALREADY_USED_MESSAGE);
+    }
+    const totpOk = totp === 'ok';
     const backupOk = !totpOk && !firstTime
       ? await this.backupCodes.consume(user.id, token)
       : false;
@@ -514,7 +534,7 @@ export class AuthService {
 
     const passwordHash = await this.passwords.hash(newPassword);
 
-    await this.prisma.$transaction(async (tx) => {
+    const sessionsRevoked = await this.prisma.$transaction(async (tx) => {
       // Lock the user row FIRST, then touch the token row. Re-issue and
       // promotion take the user row and then write tokens; consuming the
       // token before locking the user would be the opposite order and
@@ -565,6 +585,16 @@ export class AuthService {
       // password. reissueInvite already revoked keys when the link was issued;
       // this catches any minted between issue and acceptance.
       await revokeDelegatedAccessForUser(tx, user.id);
+      // And every session: a setup link answers a lost password or a
+      // suspected compromise, and a session opened with the old password
+      // (or by whoever held it) must not outlive the new one. Same pattern
+      // as changePassword / resetMfa. The session minted below is created
+      // after this transaction, so it is the only one that survives.
+      const revokedSessions = await tx.session.updateMany({
+        where: { userId: user.id, revokedAt: null },
+        data: { revokedAt: new Date() },
+      });
+      return revokedSessions.count;
     });
 
     // Mint session immediately so the user bounces into /mfa/setup.
@@ -600,7 +630,7 @@ export class AuthService {
       ip,
       userAgent,
       before: null,
-      after: { sessionId: session.id },
+      after: { sessionId: session.id, sessionsRevoked },
     });
 
     return {

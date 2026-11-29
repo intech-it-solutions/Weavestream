@@ -1,6 +1,6 @@
 /**
- * Keeps a password share/request link token out of anything that records a
- * request path (access log, error log, the problem body's `instance`, the
+ * Keeps a link token (a password share/request link, an account invite /
+ * setup link) out of anything that records a request path (access log, error log, the problem body's `instance`, the
  * rate-limit and IP-block audit rows).
  *
  * The API takes these tokens in a JSON body only, so a token should never be
@@ -9,15 +9,32 @@
  * leaked URL shape. Every segment after `/public/password-links/` that is
  * not one of the three real route names is replaced, and the query string of
  * such a request is dropped (a token could be sent there too).
+ *
+ * Invite and setup links DO carry their token in a path: the API route
+ * `GET /auth/invite/:token` and the web page `/setup/:token`. Those have no
+ * sub-routes, so every segment after the prefix is the token. The web page
+ * path reaches the API too: the web tier reports the path of a request an IP
+ * rule blocked, and that is stored in an audit row. `/setup` is only matched
+ * at the start of the path, so `/mfa/setup` and `/auth/mfa/setup` are not.
  */
 export const PUBLIC_LINK_PATH_PLACEHOLDER = '[redacted]';
 
-/** The only routes under `public/password-links`. Anything else is suspect. */
-const PUBLIC_LINK_ROUTES: ReadonlySet<string> = new Set(['lookup', 'reveal', 'submit']);
+interface LinkRule {
+  prefix: RegExp;
+  /** The only segments after the prefix that are routes, not tokens. */
+  routes: ReadonlySet<string>;
+}
 
 // Case-insensitive (Express routes case-insensitively by default) and
 // tolerant of repeated slashes.
-const PUBLIC_LINK_PREFIX = /\/+public\/+password-links(?=\/|$)/i;
+const LINK_RULES: readonly LinkRule[] = [
+  {
+    prefix: /\/+public\/+password-links(?=\/|$)/i,
+    routes: new Set(['lookup', 'reveal', 'submit']),
+  },
+  { prefix: /\/+auth\/+invite(?=\/|$)/i, routes: new Set() },
+  { prefix: /^\/+setup(?=\/|$)/i, routes: new Set() },
+];
 
 function decodeOnce(value: string): string {
   try {
@@ -28,23 +45,34 @@ function decodeOnce(value: string): string {
   }
 }
 
+function locate(
+  pathPart: string,
+): { candidate: string; rule: LinkRule; match: RegExpExecArray } | null {
+  for (const rule of LINK_RULES) {
+    // Match on the decoded form so `%2F` or `%70ublic` cannot hide the prefix.
+    const candidate = rule.prefix.test(pathPart) ? pathPart : decodeOnce(pathPart);
+    const match = rule.prefix.exec(candidate);
+    if (match) return { candidate, rule, match };
+  }
+  return null;
+}
+
 /**
- * Returns the request target with any public-link token removed. Targets
- * that are not under `/public/password-links` are returned unchanged.
+ * Returns the request target with any link token removed. Targets that are
+ * not under one of the token-bearing prefixes are returned unchanged.
  */
 export function redactPublicLinkPath<T extends string | undefined>(target: T): T {
   if (typeof target !== 'string') return target;
   const pathPart = target.split(/[?#]/, 1)[0] ?? '';
-  // Match on the decoded form so `%2F` or `%70ublic` cannot hide the prefix.
-  const candidate = PUBLIC_LINK_PREFIX.test(pathPart) ? pathPart : decodeOnce(pathPart);
-  const match = PUBLIC_LINK_PREFIX.exec(candidate);
-  if (!match) return target;
+  const found = locate(pathPart);
+  if (!found) return target;
+  const { candidate, rule, match } = found;
 
   const head = candidate.slice(0, match.index + match[0].length);
   const rest = candidate.slice(match.index + match[0].length);
   const route = rest.replace(/^\/+|\/+$/g, '');
   if (route === '') return head as T;
-  if (PUBLIC_LINK_ROUTES.has(route.toLowerCase())) return `${head}/${route}` as T;
+  if (rule.routes.has(route.toLowerCase())) return `${head}/${route}` as T;
   return `${head}/${PUBLIC_LINK_PATH_PLACEHOLDER}` as T;
 }
 
@@ -54,6 +82,5 @@ export function redactPublicLinkPath<T extends string | undefined>(target: T): T
  */
 export function isPublicLinkPath(target: string | undefined): boolean {
   if (typeof target !== 'string') return false;
-  const pathPart = target.split(/[?#]/, 1)[0] ?? '';
-  return PUBLIC_LINK_PREFIX.test(pathPart) || PUBLIC_LINK_PREFIX.test(decodeOnce(pathPart));
+  return locate(target.split(/[?#]/, 1)[0] ?? '') !== null;
 }

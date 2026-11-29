@@ -390,6 +390,38 @@ describe('version projections', () => {
     expect(json).not.toContain('Op Erator');
   });
 
+  describe('integration identity (external id and source)', () => {
+    const linked = {
+      ...row,
+      externalId: 'ext-123',
+      externalSource: 'breeze:int-1',
+      changedFields: ['name', 'externalId', 'externalSource', F_HOST],
+    };
+
+    it('a client gets neither the values nor the tokens naming them, on the list and the detail', () => {
+      const summary = projectVersionSummary(linked, fields, 'CLIENT_USER', names);
+      expect(summary.changedFields).toEqual(['name', F_HOST]);
+      const detail = projectVersionDetail(linked, linked, fields, 'CLIENT_USER', names);
+      expect(detail.externalId).toBeNull();
+      expect(detail.externalSource).toBeNull();
+      expect(detail.changedFields).toEqual(['name', F_HOST]);
+      const json = JSON.stringify(detail);
+      expect(json).not.toContain('ext-123');
+      expect(json).not.toContain('breeze:int-1');
+      // Only the tokens in changedFields go; the response keys stay, as null.
+      expect(detail.changedFields).not.toContain('externalId');
+      expect(detail.changedFields).not.toContain('externalSource');
+    });
+
+    it('staff are unchanged on the list and the detail', () => {
+      const summary = projectVersionSummary(linked, fields, 'OPERATOR', names);
+      expect(summary.changedFields).toEqual(['name', 'externalId', 'externalSource', F_HOST]);
+      const detail = projectVersionDetail(linked, null, fields, 'OPERATOR', names);
+      expect(detail.externalId).toBe('ext-123');
+      expect(detail.externalSource).toBe('breeze:int-1');
+    });
+  });
+
   it('client users get only the generic restore reason', () => {
     const p = projectVersionSummary(row, fields, 'CLIENT_USER', names);
     expect(p.changeReason).toBe('restore from v1');

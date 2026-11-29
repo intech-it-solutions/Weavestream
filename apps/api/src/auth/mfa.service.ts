@@ -1,15 +1,71 @@
 import { Injectable } from '@nestjs/common';
 import { authenticator } from 'otplib';
-import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHmac, randomBytes } from 'node:crypto';
 import QRCode from 'qrcode';
 import { EnvService } from '../config/env.service.js';
+import { RedisService } from '../redis/redis.service.js';
+import { AesGcmEnvelope } from '../crypto/aes-gcm-envelope.js';
 
 const ALGO = 'aes-256-gcm';
+const TAG_LEN = 16;
+/**
+ * Prefix of the current secret payload: `v2:` + an `AesGcmEnvelope` blob
+ * whose GCM tag also authenticates the user id and purpose (AAD). The
+ * legacy payload is bare base64 (`iv | tag | ciphertext`, no AAD), which
+ * can never contain ':', so the two formats cannot be confused.
+ */
+const SECRET_PREFIX = 'v2:';
+/**
+ * Reader-first rollout. This release READS both secret formats but still
+ * WRITES the legacy one, so a rollback to the previous build keeps every
+ * account's MFA working (that build cannot read `v2:` payloads).
+ *
+ * NEXT RELEASE: switch this to `false` so new enrolments are written in the
+ * v2 (user-bound, AAD) format. The v2 writer (`encryptSecretV2`) is already
+ * implemented and tested. Existing rows are never rewritten on sign-in.
+ */
+const WRITE_LEGACY_SECRET_FORMAT = true;
+/** Constant: MFA has no key rotation, so every blob carries this kid. */
+const SECRET_KID = '1';
+/**
+ * How long an accepted TOTP step stays marked as used. A code is accepted
+ * for the step it belongs to plus one step either side (`window: 1`,
+ * 30 s steps), so it can be presented for at most 90 s; 120 s covers it
+ * with margin.
+ */
+const TOTP_USED_TTL_SEC = 120;
+const TOTP_STEP_SEC = 30;
+const TOTP_WINDOW = 1;
+
+/** Outcome of `MfaService.verify`. A replay is a real code, not a guess. */
+export type TotpVerifyResult = 'ok' | 'invalid' | 'replayed';
+
+/** Shown to the user when a valid code is presented a second time. */
+export const TOTP_ALREADY_USED_MESSAGE = 'That code was already used. Wait for the next one.';
 
 @Injectable()
 export class MfaService {
-  constructor(private readonly env: EnvService) {
-    authenticator.options = { window: 1, step: 30 };
+  private readonly key: Buffer;
+  private readonly envelope: AesGcmEnvelope;
+
+  constructor(
+    env: EnvService,
+    private readonly redis: RedisService,
+  ) {
+    authenticator.options = { window: TOTP_WINDOW, step: TOTP_STEP_SEC };
+    this.key = Buffer.from(env.values.MFA_ENCRYPTION_KEY, 'base64');
+    this.envelope = new AesGcmEnvelope({
+      activeKey: this.key,
+      activeKid: SECRET_KID,
+      previousKeys: [],
+      keyLabel: 'MFA_ENCRYPTION_KEY',
+      previousKeysLabel: 'MFA previous keys',
+      blobLabel: 'mfa-secret',
+    });
+  }
+
+  private secretAad(userId: string): string {
+    return `mfa-secret:${userId}:totp`;
   }
 
   generateSecret(): string {
@@ -67,30 +123,88 @@ export class MfaService {
     return { size: size + margin * 2, path };
   }
 
-  verify(token: string, plaintextSecret: string): boolean {
+  /**
+   * Check a TOTP code and consume its time step: a code is usable ONCE.
+   *
+   * The matched step (`checkDelta` tells us which of the accepted steps
+   * the code belongs to) is recorded with `SET NX`, which is atomic, so
+   * of two simultaneous uses exactly one wins. The step is recorded only
+   * after the code matched, so wrong guesses consume nothing. The key is
+   * per user and includes a short HMAC fingerprint of the secret, so a
+   * freshly enrolled secret is not blocked by a step the previous secret
+   * used, and the key holds nothing reversible to the secret.
+   *
+   * The clock is read ONCE. The matching window and the step number both
+   * come from that one reading (passed to a per-call clone of the
+   * authenticator as `epoch`), so a step boundary between two reads can
+   * never record a different step than the one that matched. The shared
+   * `authenticator` options are not touched.
+   *
+   * Returns `'ok'`, `'invalid'` (no match: nothing is consumed) or
+   * `'replayed'` (a match whose step was already used). Callers decide how
+   * to treat a replay; it must never be counted as a guess. A Redis failure
+   * THROWS: a code that cannot be marked as used must not be accepted.
+   * Backup codes are separate (`MfaBackupCodeService`) and unchanged.
+   */
+  async verify(userId: string, token: string, plaintextSecret: string): Promise<TotpVerifyResult> {
+    const now = Date.now();
+    let delta: number | null;
     try {
-      return authenticator.check(token, plaintextSecret);
+      delta = authenticator
+        .clone({ epoch: now, step: TOTP_STEP_SEC, window: TOTP_WINDOW })
+        .checkDelta(token, plaintextSecret);
     } catch {
-      return false;
+      return 'invalid';
     }
+    if (delta === null) return 'invalid';
+    const step = Math.floor(now / 1000 / TOTP_STEP_SEC) + delta;
+    const fingerprint = createHmac('sha256', this.key)
+      .update(`totp-replay-fingerprint:${plaintextSecret}`)
+      .digest('hex')
+      .slice(0, 16);
+    const claimed = await this.redis.client.set(
+      `mfa:totp:used:${userId}:${fingerprint}:${step}`,
+      '1',
+      'EX',
+      TOTP_USED_TTL_SEC,
+      'NX',
+    );
+    return claimed === 'OK' ? 'ok' : 'replayed';
   }
 
-  encryptSecret(secret: string): string {
-    const key = Buffer.from(this.env.values.MFA_ENCRYPTION_KEY, 'base64');
+  /**
+   * Seal a TOTP secret for storage. Writes the legacy layout while
+   * `WRITE_LEGACY_SECRET_FORMAT` is set (see the constant), else v2.
+   */
+  encryptSecret(secret: string, userId: string): string {
+    return WRITE_LEGACY_SECRET_FORMAT
+      ? this.encryptSecretLegacy(secret)
+      : this.encryptSecretV2(secret, userId);
+  }
+
+  /** Seal a TOTP secret, bound to this user and purpose (AAD). */
+  encryptSecretV2(secret: string, userId: string): string {
+    return SECRET_PREFIX + this.envelope.encrypt(secret, this.secretAad(userId));
+  }
+
+  /** Legacy layout: base64(iv(12) | tag(16) | ciphertext), no AAD. */
+  private encryptSecretLegacy(secret: string): string {
     const iv = randomBytes(12);
-    const cipher = createCipheriv(ALGO, key, iv);
+    const cipher = createCipheriv(ALGO, this.key, iv, { authTagLength: TAG_LEN });
     const enc = Buffer.concat([cipher.update(secret, 'utf8'), cipher.final()]);
-    const tag = cipher.getAuthTag();
-    return Buffer.concat([iv, tag, enc]).toString('base64');
+    return Buffer.concat([iv, cipher.getAuthTag(), enc]).toString('base64');
   }
 
-  decryptSecret(payload: string): string {
-    const key = Buffer.from(this.env.values.MFA_ENCRYPTION_KEY, 'base64');
+  decryptSecret(payload: string, userId: string): string {
+    if (payload.startsWith(SECRET_PREFIX)) {
+      return this.envelope.decrypt(payload.slice(SECRET_PREFIX.length), this.secretAad(userId));
+    }
+    // Legacy layout: iv(12) | tag(16) | ciphertext, no AAD.
     const buf = Buffer.from(payload, 'base64');
     const iv = buf.subarray(0, 12);
-    const tag = buf.subarray(12, 28);
-    const enc = buf.subarray(28);
-    const decipher = createDecipheriv(ALGO, key, iv);
+    const tag = buf.subarray(12, 12 + TAG_LEN);
+    const enc = buf.subarray(12 + TAG_LEN);
+    const decipher = createDecipheriv(ALGO, this.key, iv, { authTagLength: TAG_LEN });
     decipher.setAuthTag(tag);
     const dec = Buffer.concat([decipher.update(enc), decipher.final()]);
     return dec.toString('utf8');

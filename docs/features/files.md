@@ -64,6 +64,8 @@ Each upload record stores:
 
 ## Upload Limits
 
+A client user cannot delete, or attach a file to, anything they cannot read: a hidden or archived article, a hidden or archived credential, or a field hidden from clients. Attaching to such a parent answers **400** (`AttachmentParentInvalid`, the same answer as a parent that does not exist), and deleting a file on it answers **404**. Restoring a deleted file stays super-admin only. A client reader is never told which user uploaded a file.
+
 The maximum upload size is controlled by `MAX_UPLOAD_MB` in `.env` (default: 25 MB). The client-side mirror variable `NEXT_PUBLIC_MAX_UPLOAD_MB` should be kept in sync.
 
 The web app's request proxy sizes its body buffer from the same `MAX_UPLOAD_MB` value (`apps/web/next.config.js`), so no separate proxy tuning is needed — but the web container must be restarted for a changed value to take effect. If an external reverse proxy (nginx, Caddy, Traefik) sits in front, its own body-size limit must still be raised separately; see `docs/deployment/tls.md`.

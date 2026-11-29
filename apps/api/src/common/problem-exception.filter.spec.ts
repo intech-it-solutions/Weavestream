@@ -162,6 +162,16 @@ describe('ProblemExceptionFilter: tokens in free-text members (detail, title, me
     expect(logs).not.toContain(FAKE_TOKEN);
   });
 
+  it("redacts an invite token in Nest's unmatched-method message, the body and the log", () => {
+    const url = `/api/v1/auth/invite/${FAKE_TOKEN}`;
+    // A wrong method on the invite route: Nest echoes the whole URL.
+    const { body, logs } = run(new NotFoundException(`Cannot POST ${url}`), url);
+    expect(JSON.stringify(body)).not.toContain(FAKE_TOKEN);
+    expect(logs).not.toContain(FAKE_TOKEN);
+    expect(body.detail).toBe('Cannot POST /api/v1/auth/invite/[redacted]');
+    expect(body.instance).toBe('/api/v1/auth/invite/[redacted]');
+  });
+
   it('leaves messages that are not about public-link paths untouched', () => {
     const { body } = run(new NotFoundException('Cannot GET /api/v1/companies/abc'), '/api/v1/companies/abc');
     expect(body.detail).toBe('Cannot GET /api/v1/companies/abc');

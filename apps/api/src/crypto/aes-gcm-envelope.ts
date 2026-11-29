@@ -110,7 +110,7 @@ export class AesGcmEnvelope {
       throw new Error(`${this.opts.blobLabel} AAD must be non-empty`);
     }
     const iv = randomBytes(IV_LEN);
-    const cipher = createCipheriv(ALGO, key, iv);
+    const cipher = createCipheriv(ALGO, key, iv, { authTagLength: TAG_LEN });
     cipher.setAAD(Buffer.from(aad, 'utf8'));
     const enc = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()]);
     const tag = cipher.getAuthTag();
@@ -126,7 +126,9 @@ export class AesGcmEnvelope {
   }
 
   private decryptParsed(parsed: ParsedBlob, aad: string): Buffer {
-    const decipher = createDecipheriv(ALGO, this.keyFor(parsed.kid), parsed.iv);
+    const decipher = createDecipheriv(ALGO, this.keyFor(parsed.kid), parsed.iv, {
+      authTagLength: TAG_LEN,
+    });
     // Legacy 0x01 blobs were sealed without AAD; feeding one would fail
     // the tag check on every un-migrated record. They stay decryptable
     // (unbound, as written) until reencryptIfStale/the CLI rewraps them.
