@@ -314,7 +314,7 @@ model Company {
   stickyNoteText     String?             @map("sticky_note_text")
   stickyNoteSeverity StickyNoteSeverity? @map("sticky_note_severity")
 
-  // Client portal (0103). Off: client users see nothing of this company, its
+  // Client portal (0104). Off: client users see nothing of this company, its
   // name included. `clientContactVisible` adds the contact details.
   portalEnabled        Boolean @default(false) @map("portal_enabled")
   clientContactVisible Boolean @default(false) @map("client_contact_visible")
@@ -761,7 +761,7 @@ model Asset {
   name           String
   externalId     String?   @map("external_id")
   externalSource String?   @map("external_source")
-  // Client portal (0103): the only thing that shows this asset to client users.
+  // Client portal (0104): the only thing that shows this asset to client users.
   visibleToClients Boolean @default(false) @map("visible_to_clients")
   archivedAt     DateTime? @map("archived_at")
   createdBy      String?   @map("created_by") @db.Uuid
@@ -807,7 +807,7 @@ model Asset {
   @@map("assets")
 }
 
-// Client portal (0103): makes NEW assets of one type in one company start
+// Client portal (0104): makes NEW assets of one type in one company start
 // shown to client users. It grants nothing by itself, and removing it hides
 // nothing already shown.
 model ClientVisibilityTypeRule {
@@ -1070,7 +1070,7 @@ model Upload {
   thumbnailKey   String?   @map("thumbnail_key")
   attachedToType String?   @map("attached_to_type")
   attachedToId   String?   @map("attached_to_id") @db.Uuid
-  // Client portal (0103): shows a panel attachment of a shown asset. Every
+  // Client portal (0104): shows a panel attachment of a shown asset. Every
   // other upload follows its parent.
   visibleToClients Boolean @default(false) @map("visible_to_clients")
   deletedAt      DateTime? @map("deleted_at")
