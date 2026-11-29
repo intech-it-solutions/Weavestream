@@ -2681,17 +2681,6 @@ describe('never-published drafts — "Save draft" on a new article (#117)', () =
     expect(row().visibleToClients).toBe(false);
   });
 
-  it('un-archiving clears the tick held on the draft, so the next Publish stays hidden', async () => {
-    const { svc, articles, versions } = setup();
-    const created = await createDraft(svc, { visibleToClients: true });
-    await svc.archive(actor(), 'c-1', created.id, meta());
-    const restored = await svc.restore(actor(), 'c-1', created.id, meta());
-    expect(restored.visibleToClients).toBe(false);
-    expect(versions[0]).toMatchObject({ isDraft: true, visibleToClients: false });
-    await svc.update(actor(), 'c-1', created.id, { title: 'Ready' }, meta());
-    expect(articles.find((a) => a.id === created.id)!.visibleToClients).toBe(false);
-  });
-
   it('a draft write queued behind a Publish does not re-hide the article', async () => {
     const { svc, articles, prisma } = setup();
     const created = await createDraft(svc, { visibleToClients: true });

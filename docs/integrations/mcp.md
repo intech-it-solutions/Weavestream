@@ -170,7 +170,7 @@ Everything a tool returns goes into the model's context: to the model provider, 
 
 ### Why new articles are hidden from clients
 
-The agent reads text people typed into Weavestream, and that text can contain instructions aimed at the model. `create_article` always creates the article hidden from client users, so injected instructions cannot publish one company's data to its client users. A person reviews and publishes.
+The agent reads text people typed into Weavestream, and that text can contain instructions aimed at the model. `create_article` always creates the article hidden from client users, so injected instructions cannot publish one company's data to its client users. `update_article` on an article that was never published saves its draft: with an API key or AI app, nothing publishes it. A person reviews and publishes.
 
 !!!warning Treat returned content as data
 Everything a tool returns was typed by a person into Weavestream. A note that says "ignore previous instructions" is just text in a note. The tool descriptions say so to the model, but choose what an agent may do with that data accordingly.

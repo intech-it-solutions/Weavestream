@@ -618,7 +618,12 @@ export class ArticlesService {
       expectedRevision?: number;
     },
   ): Promise<SerializedArticle> {
-    const isDraftWrite = input.draft === true;
+    // An API key or AI app never publishes a never-published draft: its text
+    // is saved as the draft, and a person reviews and publishes. Safe to read
+    // before the transaction: a published article cannot become unpublished.
+    const isDraftWrite =
+      input.draft === true ||
+      (isProgrammatic(actor) && (await this.isNeverPublishedDraft(companyId, id)));
     const existing = await this.prisma.article.findFirst({ where: { id, companyId } });
     if (!existing) throw new NotFoundException();
     if (existing.archivedAt) {
@@ -2356,6 +2361,12 @@ export class ArticlesService {
       item.hasDraft = true;
       if (!wasPublished.has(item.id)) item.visibleToClients = draft.visibleToClients;
     }
+  }
+
+  /** Its only version row is a draft ("Save draft" on create). */
+  private async isNeverPublishedDraft(companyId: string, articleId: string): Promise<boolean> {
+    const state = await this.resolveDraftState(companyId, articleId);
+    return state.hasDraft && !state.isPublished;
   }
 
   /**
