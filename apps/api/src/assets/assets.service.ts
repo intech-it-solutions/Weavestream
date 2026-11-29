@@ -1721,7 +1721,9 @@ export class AssetsService {
     const updated = await this.prisma.$transaction(async (tx) => {
       if (!(await lockAndSnapshotAsset(tx, companyId, id))) throw new NotFoundException();
       const existing = await tx.asset.findFirst({
-        where: { id, companyId },
+        // The route is closed to clients; the rule holds here too, so a hidden
+        // asset's history cannot be probed through a restore.
+        where: { id, companyId, ...clientOnly(actor.role) },
         include: {
           assetLayout: { include: { fields: { orderBy: { position: 'asc' } } } },
           fieldValues: true,

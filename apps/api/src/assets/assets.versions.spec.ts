@@ -740,6 +740,32 @@ describe('asset version history: restore', () => {
     ).rejects.toBeInstanceOf(BadRequestException);
   });
 
+  it('reads the asset through the client rule for a client user, unchanged for staff', async () => {
+    const { service, tx, id } = await edited();
+    const reads = () =>
+      tx.asset.findFirst.mock.calls.map((c) => c[0].where).filter((w) => w['id'] === id);
+    tx.asset.findFirst.mockClear();
+    await expect(service.restoreVersion(client, CO, id, 99, meta)).rejects.toBeInstanceOf(NotFoundException);
+    expect(reads()).toContainEqual({
+      id,
+      companyId: CO,
+      visibleToClients: true,
+      archivedAt: null,
+      company: { portalEnabled: true, archivedAt: null },
+    });
+    tx.asset.findFirst.mockClear();
+    await expect(service.restoreVersion(staff, CO, id, 99, meta)).rejects.toBeInstanceOf(NotFoundException);
+    expect(reads()).toContainEqual({ id, companyId: CO });
+  });
+
+  it('never writes the client flag of the asset', async () => {
+    const { service, tx, id } = await edited();
+    tx.asset.updateMany.mockClear();
+    await service.restoreVersion(staff, CO, id, 1, meta);
+    expect(tx.asset.updateMany).toHaveBeenCalled();
+    for (const [args] of tx.asset.updateMany.mock.calls) expect(args.data).not.toHaveProperty('visibleToClients');
+  });
+
   it('restoring a version identical to the current state writes and audits nothing', async () => {
     const { service, versions, audit, id } = await edited();
     audit.log.mockClear();
