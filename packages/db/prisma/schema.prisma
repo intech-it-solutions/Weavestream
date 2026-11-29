@@ -242,6 +242,7 @@ model User {
   createdAssets           Asset[]           @relation("AssetCreator")
   updatedAssets           Asset[]           @relation("AssetUpdater")
   createdCompanies        Company[]         @relation("CompanyCreator")
+  createdClientVisibilityTypeRules ClientVisibilityTypeRule[]
   createdFolders          Folder[]          @relation("FolderCreator")
   createdMemberships      Membership[]      @relation("MembershipCreator")
   createdPasswordFolders  PasswordFolder[]  @relation("PasswordFolderCreator")
@@ -313,6 +314,11 @@ model Company {
   stickyNoteText     String?             @map("sticky_note_text")
   stickyNoteSeverity StickyNoteSeverity? @map("sticky_note_severity")
 
+  // Client portal (0103). Off: client users see nothing of this company, its
+  // name included. `clientContactVisible` adds the contact details.
+  portalEnabled        Boolean @default(false) @map("portal_enabled")
+  clientContactVisible Boolean @default(false) @map("client_contact_visible")
+
   memberships                        Membership[]
   starredBy                          StarredCompany[]
   passwords                          Password[]
@@ -336,6 +342,7 @@ model Company {
   monitoredDomains MonitoredDomain[]
   relations        Relation[]
   searchIndex      SearchIndex[]
+  clientVisibilityTypeRules ClientVisibilityTypeRule[]
   uploads          Upload[]          @relation("UploadCompany")
 
   @@index([type])
@@ -677,6 +684,7 @@ model AssetLayout {
   // single integration (e.g. UniFi) can fan out to two distinct
   // layouts (devices vs clients) via two `IntegrationResource` rows.
   integrationResources IntegrationResource[]
+  clientVisibilityTypeRules ClientVisibilityTypeRule[]
 
   // Active-slug uniqueness enforced by a partial unique index on
   // (slug) WHERE archived_at IS NULL, added in the Phase 3 migration.
@@ -701,7 +709,7 @@ model AssetField {
   position           Int
   isRequired         Boolean   @default(false) @map("is_required")
   isUniquePerCompany Boolean   @default(false) @map("is_unique_per_company")
-  visibleToClients   Boolean   @default(true) @map("visible_to_clients")
+  visibleToClients   Boolean   @default(false) @map("visible_to_clients")
   isPrimary          Boolean   @default(false) @map("is_primary")
   // When true, the field is rendered as a column in the per-layout
   // asset table view. The primary field is always shown regardless —
@@ -753,6 +761,8 @@ model Asset {
   name           String
   externalId     String?   @map("external_id")
   externalSource String?   @map("external_source")
+  // Client portal (0103): the only thing that shows this asset to client users.
+  visibleToClients Boolean @default(false) @map("visible_to_clients")
   archivedAt     DateTime? @map("archived_at")
   createdBy      String?   @map("created_by") @db.Uuid
   updatedBy      String?   @map("updated_by") @db.Uuid
@@ -795,6 +805,25 @@ model Asset {
   @@index([companyId, name])
   @@index([companyId, updatedAt])
   @@map("assets")
+}
+
+// Client portal (0103): makes NEW assets of one type in one company start
+// shown to client users. It grants nothing by itself, and removing it hides
+// nothing already shown.
+model ClientVisibilityTypeRule {
+  id        String   @id @default(uuid()) @db.Uuid
+  companyId String   @map("company_id") @db.Uuid
+  layoutId  String   @map("layout_id") @db.Uuid
+  createdBy String?  @map("created_by") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at")
+
+  company Company     @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  layout  AssetLayout @relation(fields: [layoutId], references: [id], onDelete: Cascade)
+  creator User?       @relation(fields: [createdBy], references: [id], onDelete: SetNull)
+
+  @@unique([companyId, layoutId], map: "client_visibility_type_rules_company_layout_uniq")
+  @@index([layoutId], map: "client_visibility_type_rules_layout_idx")
+  @@map("client_visibility_type_rules")
 }
 
 // `companyId` is denormalized from Asset so the tenant middleware (see
@@ -945,7 +974,7 @@ model Article {
   /// must land settled, not pending. Post-0067 code always writes the
   /// column explicitly, so the default never decides for it.
   aiSummaryAt      DateTime? @default(now()) @map("ai_summary_at")
-  visibleToClients Boolean   @default(true) @map("visible_to_clients")
+  visibleToClients Boolean   @default(false) @map("visible_to_clients")
   /// Monotonic optimistic-concurrency token. Incremented by the app on
   /// every content-affecting write INCLUDING autosave drafts (which is
   /// why ArticleVersion.version — reused when a draft is promoted —
@@ -1041,6 +1070,9 @@ model Upload {
   thumbnailKey   String?   @map("thumbnail_key")
   attachedToType String?   @map("attached_to_type")
   attachedToId   String?   @map("attached_to_id") @db.Uuid
+  // Client portal (0103): shows a panel attachment of a shown asset. Every
+  // other upload follows its parent.
+  visibleToClients Boolean @default(false) @map("visible_to_clients")
   deletedAt      DateTime? @map("deleted_at")
   createdAt      DateTime  @default(now()) @map("created_at")
 
@@ -1106,7 +1138,7 @@ model SearchIndex {
   title               String    @default("")
   bodyPublic          String    @default("") @map("body_public")
   bodyInternal        String    @default("") @map("body_internal")
-  visibleToClients    Boolean   @default(true) @map("visible_to_clients")
+  visibleToClients    Boolean   @default(false) @map("visible_to_clients")
   // Copy of Password.restrictedToUserIds ('{}' = unrestricted; always
   // '{}' for non-password rows). Maintained by the password triggers.
   restrictedToUserIds String[]  @default([]) @map("restricted_to_user_ids") @db.Uuid

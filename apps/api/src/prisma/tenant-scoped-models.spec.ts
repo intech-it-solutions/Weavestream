@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client';
 import type { TenantContext } from '@weavestream/shared';
 import {
   assertTenantScope,
@@ -294,4 +295,31 @@ describe('TENANT_SCOPED_MODELS (Phase 3+4 registry)', () => {
       ).toThrow(TenantScopeViolationError);
     },
   );
+});
+
+describe('client visibility type rules', () => {
+  it('are tenant scoped', () => {
+    expect(TENANT_SCOPED_MODELS.has('ClientVisibilityTypeRule')).toBe(true);
+  });
+});
+
+describe('client default deny in the schema', () => {
+  const model = (name: string) => Prisma.dmmf.datamodel.models.find((m) => m.name === name)!;
+  it.each([
+    ['Asset', 'visibleToClients'],
+    ['Upload', 'visibleToClients'],
+    ['AssetField', 'visibleToClients'],
+    ['Article', 'visibleToClients'],
+    ['Password', 'visibleToClients'],
+    ['MonitoredDomain', 'visibleToClients'],
+    ['SearchIndex', 'visibleToClients'],
+    ['Company', 'portalEnabled'],
+    ['Company', 'clientContactVisible'],
+  ])('%s.%s starts false', (name, field) => {
+    expect(model(name).fields.find((f) => f.name === field)).toMatchObject({
+      type: 'Boolean',
+      isRequired: true,
+      default: false,
+    });
+  });
 });

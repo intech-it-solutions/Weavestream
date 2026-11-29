@@ -1,0 +1,140 @@
+-- Client portal default deny. Client users see a record only when its own flag
+-- says so and the portal is on for its company. Everything starts hidden.
+--
+-- Additive: new columns, one new table, new defaults. Existing `true` values of
+-- asset_fields, articles and search_index are reset to false and cannot be
+-- restored from the database. passwords and monitored_domains already start
+-- hidden and are not changed.
+--
+-- Rollback: code from before this migration ignores the new columns and shows
+-- every asset again. Deactivate every client user before going back.
+--
+-- Locks: the ALTERs do not rewrite a table (constant defaults), but each takes
+-- ACCESS EXCLUSIVE until this migration commits, in the order the app writes
+-- (companies, assets, uploads, asset_fields, articles, search_index). It waits
+-- for running writes; if it is ever picked as a deadlock victim the whole file
+-- rolls back and can be run again. New columns and defaults come first, so
+-- nothing written meanwhile can keep the old default.
+-- The time held is the search_index reset: one UPDATE of every asset and upload
+-- row, about a second per 10,000 rows. The CREATE TABLE takes SHARE ROW
+-- EXCLUSIVE on companies, asset_layouts and users for its foreign keys.
+
+ALTER TABLE "companies"
+  ADD COLUMN "portal_enabled" BOOLEAN NOT NULL DEFAULT false,
+  ADD COLUMN "client_contact_visible" BOOLEAN NOT NULL DEFAULT false;
+
+ALTER TABLE "assets" ADD COLUMN "visible_to_clients" BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE "uploads" ADD COLUMN "visible_to_clients" BOOLEAN NOT NULL DEFAULT false;
+
+ALTER TABLE "asset_fields" ALTER COLUMN "visible_to_clients" SET DEFAULT false;
+ALTER TABLE "articles" ALTER COLUMN "visible_to_clients" SET DEFAULT false;
+ALTER TABLE "search_index" ALTER COLUMN "visible_to_clients" SET DEFAULT false;
+
+-- A rule makes NEW assets of one type in one company start shown. It grants
+-- nothing by itself and removing it hides nothing.
+CREATE TABLE "client_visibility_type_rules" (
+  "id" UUID NOT NULL,
+  "company_id" UUID NOT NULL,
+  "layout_id" UUID NOT NULL,
+  "created_by" UUID,
+  "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+  CONSTRAINT "client_visibility_type_rules_pkey" PRIMARY KEY ("id")
+);
+
+CREATE UNIQUE INDEX "client_visibility_type_rules_company_layout_uniq"
+  ON "client_visibility_type_rules" ("company_id", "layout_id");
+CREATE INDEX "client_visibility_type_rules_layout_idx"
+  ON "client_visibility_type_rules" ("layout_id");
+
+ALTER TABLE "client_visibility_type_rules"
+  ADD CONSTRAINT "client_visibility_type_rules_company_id_fkey"
+  FOREIGN KEY ("company_id") REFERENCES "companies"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+ALTER TABLE "client_visibility_type_rules"
+  ADD CONSTRAINT "client_visibility_type_rules_layout_id_fkey"
+  FOREIGN KEY ("layout_id") REFERENCES "asset_layouts"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+ALTER TABLE "client_visibility_type_rules"
+  ADD CONSTRAINT "client_visibility_type_rules_created_by_fkey"
+  FOREIGN KEY ("created_by") REFERENCES "users"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+
+-- Resets. The article trigger (0009) clears each article's search row.
+UPDATE "asset_fields" SET "visible_to_clients" = false WHERE "visible_to_clients";
+UPDATE "articles" SET "visible_to_clients" = false WHERE "visible_to_clients";
+
+-- No asset field is client visible any more, so no asset has public text.
+UPDATE "search_index"
+SET "visible_to_clients" = false,
+    "body_public" = ''
+WHERE "entity_type" = 'asset';
+UPDATE "search_index"
+SET "visible_to_clients" = false
+WHERE "entity_type" NOT IN ('asset', 'password', 'domain')
+  AND "visible_to_clients";
+
+-- Search rows of assets copy the asset's flag. Whatever the writer says, the
+-- asset row decides, so a process still running the old code (which wrote
+-- `true`) cannot show one.
+CREATE OR REPLACE FUNCTION search_index_asset_visibility() RETURNS trigger AS $$
+BEGIN
+    NEW."visible_to_clients" := coalesce(
+        (SELECT a."visible_to_clients" FROM "assets" a WHERE a."id" = NEW."entity_id"),
+        false
+    );
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER "search_index_asset_visibility_biu"
+    BEFORE INSERT OR UPDATE ON "search_index"
+    FOR EACH ROW WHEN (NEW."entity_type" = 'asset')
+    EXECUTE FUNCTION search_index_asset_visibility();
+
+-- A flag changed without a reindex is still copied. The public text is rebuilt
+-- by SearchIndexService in the same transaction as a change made in the app.
+CREATE OR REPLACE FUNCTION assets_search_visibility() RETURNS trigger AS $$
+BEGIN
+    UPDATE "search_index"
+    SET "visible_to_clients" = NEW."visible_to_clients"
+    WHERE "entity_type" = 'asset' AND "entity_id" = NEW."id";
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER "assets_search_visibility_au"
+    AFTER UPDATE OF "visible_to_clients" ON "assets"
+    FOR EACH ROW WHEN (OLD."visible_to_clients" IS DISTINCT FROM NEW."visible_to_clients")
+    EXECUTE FUNCTION assets_search_visibility();
+
+-- Uploads: 0009 wrote a constant `true`; copy the upload's own flag instead.
+-- Search still checks every upload hit against its parent.
+CREATE OR REPLACE FUNCTION search_index_upsert_upload() RETURNS trigger AS $$
+BEGIN
+    IF NEW."deleted_at" IS NOT NULL THEN
+        DELETE FROM "search_index"
+        WHERE "entity_type" = 'upload' AND "entity_id" = NEW."id";
+        RETURN NEW;
+    END IF;
+
+    INSERT INTO "search_index" (
+        "entity_type", "entity_id", "company_id", "title",
+        "body_public", "body_internal", "visible_to_clients",
+        "layout_id", "archived_at", "updated_at"
+    ) VALUES (
+        'upload', NEW."id", NEW."company_id", NEW."filename",
+        NEW."filename",
+        NEW."filename",
+        NEW."visible_to_clients",
+        NULL,
+        NULL,
+        NEW."created_at"
+    )
+    ON CONFLICT ("entity_type", "entity_id") DO UPDATE
+    SET "company_id"         = EXCLUDED."company_id",
+        "title"              = EXCLUDED."title",
+        "body_public"        = EXCLUDED."body_public",
+        "body_internal"      = EXCLUDED."body_internal",
+        "visible_to_clients" = EXCLUDED."visible_to_clients",
+        "updated_at"         = EXCLUDED."updated_at";
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
