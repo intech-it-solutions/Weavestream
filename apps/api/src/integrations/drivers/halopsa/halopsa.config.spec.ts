@@ -3,6 +3,7 @@ import type { CreateIntegrationInput, UpdateIntegrationInput } from '@weavestrea
 import { IntegrationsService } from '../../integrations.service.js';
 import { SECRET_BOUND_ORIGIN_MESSAGE } from '../../secret-bound-config.js';
 import { IntegrationDriverRegistry } from '../integration-driver.registry.js';
+import { normalizeHaloBaseUrl } from './halopsa.urls.js';
 
 /**
  * Halo's own config handling through the real service and the real registry
@@ -99,5 +100,19 @@ describe('HaloPSA config', () => {
     const config = { baseUrl: 'https://breeze.example.com/' };
     await same.update({ config });
     expect(same.state.config).toBe(config);
+  });
+});
+
+describe('normalizeHaloBaseUrl cost', () => {
+  // Same budget as the cost tests in redact-public-link-path.spec.ts. The run
+  // sits in the middle of the path: a run at the very end matches at once and
+  // would not show the quadratic retry.
+  const BOUND_MS = 500;
+  const RUN = '/'.repeat(64 * 1024);
+
+  it('strips the trailing slashes of a 64 KB path in linear time', () => {
+    const started = performance.now();
+    expect(normalizeHaloBaseUrl(`https://example.halopsa.com/a${RUN}b`)).toBe(`https://example.halopsa.com/a${RUN}b`);
+    expect(performance.now() - started).toBeLessThan(BOUND_MS);
   });
 });

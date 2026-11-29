@@ -114,6 +114,26 @@ describe('redactPublicLinkPath: invite / setup tokens', () => {
   });
 });
 
+describe('redactPublicLinkPath: single sign-on cost', () => {
+  // Same budget and inputs as the cost block below. The single sign-on rule
+  // runs on every request target, so a long run of slashes must stay linear.
+  const BOUND_MS = 500;
+  const KB64 = 64 * 1024;
+  const fill = (unit: string) => unit.repeat(Math.ceil(KB64 / unit.length));
+  const slashes = fill('/');
+
+  it.each<[string, string]>([
+    ['a run of slashes', `${slashes}x`],
+    ['a run of /auth plus slashes', fill('/auth//')],
+    ['/auth then a slash run', `/auth${slashes}x`],
+  ])('handles 64 KB of %s in linear time', (_name, target) => {
+    const started = performance.now();
+    redactPublicLinkPath(target);
+    isPublicLinkPath(target);
+    expect(performance.now() - started).toBeLessThan(BOUND_MS);
+  });
+});
+
 describe('redactPublicLinkPath: cost and equivalence', () => {
   // Generous: a linear scan of 64 KB takes about a millisecond.
   const BOUND_MS = 500;

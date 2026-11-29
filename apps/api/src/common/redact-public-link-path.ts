@@ -27,16 +27,19 @@ interface LinkRule {
   routes: ReadonlySet<string>;
 }
 
-// Single sign-on carries the code and state, and the page to return to, in
-// the query string: the path alone is recorded.
-const SSO_PREFIX = /\/+auth\/+sso(?=\/|$)/i;
-
 // Case-insensitive (Express routes case-insensitively by default) and
 // tolerant of repeated slashes. These run on the target of EVERY request,
 // before sign-in, so they must stay linear: the unanchored rules start at a
 // single `/` (the last of any run in front of the word). A leading `\/+`
 // would be retried from every slash of a long run, which is quadratic; only
 // the END of the match is used, so the shorter start changes nothing.
+//
+// Single sign-on carries the code and state, and the page to return to, in
+// the query string: the path alone is recorded. Same shape as the rules
+// below, so it is linear too (measured: the `\/+` form took about 3.7 s on
+// 64 KB of slashes).
+const SSO_PREFIX = /\/auth\/+sso(?=\/|$)/i;
+
 const LINK_RULES: readonly LinkRule[] = [
   {
     prefix: /\/public\/+password-links(?=\/|$)/i,

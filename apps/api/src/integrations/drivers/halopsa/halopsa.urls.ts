@@ -6,6 +6,8 @@
  * the client secret and the bearer token travel on every request.
  */
 
+import { stripTrailingSlashes } from '@weavestream/shared';
+
 const HALO_ID = /^[0-9]{1,12}$/;
 
 /** True for a Halo record id (Halo ids are positive integers). */
@@ -30,7 +32,9 @@ export function normalizeHaloBaseUrl(raw: unknown): string | null {
   if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash || !url.hostname.includes('.')) {
     return null;
   }
-  const path = url.pathname.replace(/\/+$/, '').replace(/\/(api|auth)$/i, '');
+  // A character scan, not `/\/+$/`: that regex retries from every slash of a
+  // long run in the middle of the path, which is quadratic.
+  const path = stripTrailingSlashes(url.pathname).replace(/\/(api|auth)$/i, '');
   return `${url.origin}${path}`;
 }
 

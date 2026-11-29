@@ -23,7 +23,12 @@ import type { Prisma } from '@prisma/client';
  * the asset was committed meanwhile) is locked when the record is written,
  * and then only by a non-blocking attempt; when it is busy the page rolls
  * back and is retried. Waiting happens in step 2 only, and there in one
- * order. Never a waiting call after step 2.
+ * order. Our own code never waits after step 2.
+ *
+ * Known exception, from before these locks: step 3 is a waiting call taken
+ * per record, in record order, while earlier records of the page may hold row
+ * locks. Two pages that co-bind the same assets in opposite order can
+ * deadlock there; Postgres then aborts one of them.
  *
  * Nothing read before a lock was held may decide a write: matching runs
  * after step 2, the per-run match index is dropped there, and a late lock
