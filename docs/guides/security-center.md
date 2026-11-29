@@ -12,7 +12,7 @@ The Security Center gives administrators real-time visibility into authenticatio
 ## Prerequisites
 
 - **Capability:** Viewing the Security Center requires the **`SECURITY_READ`** platform capability
-- **Session revocation:** Requires **`USER_MANAGE`** capability (admins cannot revoke their own session from this view)
+- **Session revocation:** Requires **`USER_MANAGE`** capability, and the owner's access must not be above your own (admins cannot revoke their own session from this view)
 
 ## Accessing the Security Center
 

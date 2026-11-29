@@ -71,7 +71,8 @@ export function UserActions({ user, isSelf }: { user: UserDetail; isSelf: boolea
     });
     setPending(false);
     if (!res.ok) {
-      toast.push('Operation failed.', 'danger');
+      if (res.stepUpCancelled) return;
+      toast.push(problemMessage(res.problem) ?? 'Operation failed.', 'danger');
       return;
     }
     toast.push(
@@ -89,10 +90,8 @@ export function UserActions({ user, isSelf }: { user: UserDetail; isSelf: boolea
     const res = await apiFetch(`/users/${user.id}/reset-mfa`, { method: 'POST' });
     setPending(false);
     if (!res.ok) {
-      toast.push(
-        res.status === 403 ? 'Sign in again before resetting MFA.' : 'Reset failed.',
-        'danger',
-      );
+      if (res.stepUpCancelled) return;
+      toast.push(problemMessage(res.problem) ?? 'Reset failed.', 'danger');
       return;
     }
     toast.push('MFA reset. User will re-enrol on next login.', 'ok');
@@ -109,7 +108,7 @@ export function UserActions({ user, isSelf }: { user: UserDetail; isSelf: boolea
     if (!res.ok || !res.data) {
       // A dismissed step-up prompt is the user's choice, not an error.
       if (res.stepUpCancelled) return;
-      toast.push('Could not generate setup link.', 'danger');
+      toast.push(problemMessage(res.problem) ?? 'Could not generate setup link.', 'danger');
       return;
     }
     setInviteConfirmOpen(false);

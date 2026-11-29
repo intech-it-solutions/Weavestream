@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Delete,
+  ForbiddenException,
   Get,
   HttpCode,
   HttpStatus,
@@ -23,6 +24,7 @@ import {
 } from '@weavestream/shared';
 import { UsersService } from './users.service.js';
 import { CurrentUser, type AuthedUser } from '../common/current-user.decorator.js';
+import { PermissionService } from '../rbac/permission.service.js';
 import { RequirePermission } from '../rbac/require-permission.decorator.js';
 import { RequireStepUp } from '../auth/step-up/require-step-up.decorator.js';
 import { InteractiveOnly } from '../auth/interactive-only.decorator.js';
@@ -34,7 +36,10 @@ import {
 
 @Controller({ path: 'users', version: '1' })
 export class UsersController {
-  constructor(private readonly users: UsersService) {}
+  constructor(
+    private readonly users: UsersService,
+    private readonly permissions: PermissionService,
+  ) {}
 
   @Get()
   @RequirePermission('user.manage')
@@ -66,7 +71,8 @@ export class UsersController {
   @InteractiveOnly()
   @RequirePermission('user.manage')
   // Step-up when creating a privileged account (admin/operator, any
-  // platform capability, or non-NONE global access). Raw body — guards
+  // platform capability, or non-NONE global access), or one that starts
+  // with a company membership. Raw body — guards
   // run before the Zod pipe, so optional-chain and compare explicitly.
   @RequireStepUp({
     when: (req) => {
@@ -74,8 +80,10 @@ export class UsersController {
         role?: unknown;
         platformCapabilities?: unknown;
         globalAccess?: unknown;
+        membership?: unknown;
       };
       return (
+        (b.membership !== undefined && b.membership !== null) ||
         b.role === 'SUPER_ADMIN' ||
         b.role === 'OPERATOR' ||
         (Array.isArray(b.platformCapabilities) &&
@@ -89,6 +97,14 @@ export class UsersController {
     @Body(new ZodBody(createUserSchema)) dto: CreateUserInput,
     @Req() req: Request,
   ) {
+    // `user.manage` creates accounts; putting one in a company is the
+    // membership routes' permission, checked on that company before any write.
+    if (dto.membership) {
+      const decision = await this.permissions.can(user, 'membership.manage', {
+        companyId: dto.membership.companyId,
+      });
+      if (!decision.allowed) throw new ForbiddenException(decision.reason ?? 'Forbidden');
+    }
     return this.users.create(user, dto, {
       ip: ipOf(req),
       userAgent: uaOf(req),

@@ -105,6 +105,11 @@ export interface CreateUserButtonProps {
    */
   triggerKind?: 'primary' | 'outline' | 'ghost';
   triggerSize?: 'sm' | 'md';
+  /**
+   * False when the actor lacks MEMBERSHIP_MANAGE: the API refuses a new user
+   * with a membership then, so the attach panel is not offered.
+   */
+  canAttach?: boolean;
   onCreated?: () => void;
 }
 
@@ -113,6 +118,7 @@ export function CreateUserButton({
   triggerLabel,
   triggerKind = 'primary',
   triggerSize = 'md',
+  canAttach = true,
   onCreated,
 }: CreateUserButtonProps = {}) {
   const router = useRouter();
@@ -198,6 +204,8 @@ export function CreateUserButton({
     });
     setPending(false);
     if (!res.ok || !res.data) {
+      // A dismissed step-up prompt is the user's choice, not an error.
+      if (res.stepUpCancelled) return;
       setError(problemMessage(res.problem) ?? 'Could not create user.');
       return;
     }
@@ -381,7 +389,7 @@ export function CreateUserButton({
                 onChange={(e) => {
                   const next = e.target.value as UserRole;
                   setRole(next);
-                  if (!lockedCompany) {
+                  if (!lockedCompany && canAttach) {
                     setAttachOpen(defaultShowMembership(next));
                   }
                   setAttachRole(DEFAULT_MEMBERSHIP_ROLES[next]);
@@ -408,19 +416,21 @@ export function CreateUserButton({
               />
             )}
 
-            <AttachPanel
-              open={attachOpen}
-              onToggle={() => !lockedCompany && setAttachOpen((v) => !v)}
-              locked={lockedCompany}
-              company={attachCompany}
-              onCompany={setAttachCompany}
-              role={attachRole}
-              onRole={setAttachRole}
-              expiresAt={attachExpiresAt}
-              onExpiresAt={setAttachExpiresAt}
-              term={term.one}
-              userRole={role}
-            />
+            {canAttach && (
+              <AttachPanel
+                open={attachOpen}
+                onToggle={() => !lockedCompany && setAttachOpen((v) => !v)}
+                locked={lockedCompany}
+                company={attachCompany}
+                onCompany={setAttachCompany}
+                role={attachRole}
+                onRole={setAttachRole}
+                expiresAt={attachExpiresAt}
+                onExpiresAt={setAttachExpiresAt}
+                term={term.one}
+                userRole={role}
+              />
+            )}
           </div>
         )}
       </Dialog>

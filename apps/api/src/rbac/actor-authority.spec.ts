@@ -11,17 +11,52 @@ const OPERATOR = {
 };
 const SUPER = { role: 'SUPER_ADMIN' as const, globalAccess: null, platformCapabilities: [] };
 
+const target = (over: Record<string, unknown>) =>
+  ({ role: 'CLIENT_USER', globalAccess: null, platformCapabilities: [], ...over }) as never;
+
 describe('assertActorMayManageTarget', () => {
   it('refuses a non-SUPER_ADMIN acting on a SUPER_ADMIN', () => {
-    expect(() => assertActorMayManageTarget(OPERATOR, 'SUPER_ADMIN')).toThrow(ForbiddenException);
+    expect(() => assertActorMayManageTarget(OPERATOR, target({ role: 'SUPER_ADMIN' }))).toThrow(ForbiddenException);
   });
-  it('lets a non-SUPER_ADMIN act on every other role', () => {
+  it('lets a non-SUPER_ADMIN act on every other role that holds no more than they do', () => {
     for (const role of ['OPERATOR', 'CONTRACTOR', 'CLIENT_USER'] as const) {
-      expect(() => assertActorMayManageTarget(OPERATOR, role)).not.toThrow();
+      expect(() => assertActorMayManageTarget(OPERATOR, target({ role }))).not.toThrow();
     }
   });
-  it('lets a SUPER_ADMIN act on a SUPER_ADMIN', () => {
-    expect(() => assertActorMayManageTarget(SUPER, 'SUPER_ADMIN')).not.toThrow();
+  it('lets a SUPER_ADMIN act on anyone', () => {
+    expect(() => assertActorMayManageTarget(SUPER, target({ role: 'SUPER_ADMIN' }))).not.toThrow();
+    expect(() =>
+      assertActorMayManageTarget(
+        SUPER,
+        target({ role: 'OPERATOR', globalAccess: 'FULL', platformCapabilities: ['SETTINGS_MANAGE'] }),
+      ),
+    ).not.toThrow();
+  });
+  it('refuses a target that holds a platform capability the actor lacks, even one of several', () => {
+    expect(() =>
+      assertActorMayManageTarget(OPERATOR, target({ role: 'OPERATOR', platformCapabilities: ['AUDIT_READ', 'SETTINGS_MANAGE'] })),
+    ).toThrow(ForbiddenException);
+  });
+  it('judges capabilities whatever the role: the permission resolver does too', () => {
+    expect(() =>
+      assertActorMayManageTarget(OPERATOR, target({ role: 'CONTRACTOR', platformCapabilities: ['SETTINGS_MANAGE'] })),
+    ).toThrow(ForbiddenException);
+  });
+  it('refuses an OPERATOR whose globalAccess is above the actor', () => {
+    expect(() => assertActorMayManageTarget(OPERATOR, target({ role: 'OPERATOR', globalAccess: 'FULL' }))).toThrow(
+      ForbiddenException,
+    );
+  });
+  it('treats an actor with no globalAccess as NONE', () => {
+    expect(() =>
+      assertActorMayManageTarget({ ...OPERATOR, globalAccess: null }, target({ role: 'OPERATOR', globalAccess: 'READONLY' })),
+    ).toThrow(ForbiddenException);
+  });
+  it('allows equal authority, so peers and self-service keep working', () => {
+    expect(() => assertActorMayManageTarget(OPERATOR, target({ ...OPERATOR }))).not.toThrow();
+  });
+  it('allows lower authority', () => {
+    expect(() => assertActorMayManageTarget(OPERATOR, target({ role: 'OPERATOR', globalAccess: 'NONE' }))).not.toThrow();
   });
 });
 

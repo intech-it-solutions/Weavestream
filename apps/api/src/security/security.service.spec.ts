@@ -441,7 +441,6 @@ describe('SecurityService.revokeSession', () => {
       id: 's-1',
       userId: 'u-1',
       revokedAt: null,
-      user: { role: 'CLIENT_USER' },
     });
     const update = jest.fn().mockResolvedValue(undefined);
     const { service, prisma, audit, auditService, stepUp } = makeService({
@@ -476,7 +475,6 @@ describe('SecurityService.revokeSession', () => {
       id: 's-1',
       userId: 'u-1',
       revokedAt: new Date(),
-      user: { role: 'CLIENT_USER' },
     });
     const update = jest.fn();
     const { service, audit, stepUp } = makeService({
@@ -503,7 +501,6 @@ describe('SecurityService.revokeSession', () => {
       id: 's-1',
       userId: 'u-1',
       revokedAt: null,
-      user: { role: 'CLIENT_USER' },
     });
     const update = jest.fn().mockResolvedValue(undefined);
     const { service, prisma, audit, stepUp } = makeService({
@@ -890,7 +887,7 @@ describe('SecurityService API keys', () => {
   it('404s the loser of a race, with no audit row', async () => {
     const { service, prisma, audit } = makeService({});
     withKeys(prisma, {
-      findFirst: jest.fn().mockResolvedValue({ id: 'k-1', userId: 'u-9', name: 'mcp', user: { role: 'CLIENT_USER' } }),
+      findFirst: jest.fn().mockResolvedValue({ id: 'k-1', userId: 'u-9', name: 'mcp' }),
       updateMany: jest.fn().mockResolvedValue({ count: 0 }),
     });
     withTxAudit(service, audit);
@@ -904,7 +901,7 @@ describe('SecurityService API keys', () => {
     const { service, prisma, audit } = makeService({});
     const updateMany = jest.fn().mockResolvedValue({ count: 1 });
     const p = withKeys(prisma, {
-      findFirst: jest.fn().mockResolvedValue({ id: 'k-1', userId: 'u-9', name: 'mcp', user: { role: 'CLIENT_USER' } }),
+      findFirst: jest.fn().mockResolvedValue({ id: 'k-1', userId: 'u-9', name: 'mcp' }),
       updateMany,
     });
     const logWithClient = withTxAudit(service, audit);
@@ -928,7 +925,7 @@ describe('SecurityService API keys', () => {
   it('surfaces an audit failure instead of reporting a revoke', async () => {
     const { service, prisma, audit } = makeService({});
     withKeys(prisma, {
-      findFirst: jest.fn().mockResolvedValue({ id: 'k-1', userId: 'u-9', name: 'mcp', user: { role: 'CLIENT_USER' } }),
+      findFirst: jest.fn().mockResolvedValue({ id: 'k-1', userId: 'u-9', name: 'mcp' }),
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
     });
     withTxAudit(service, audit, true);

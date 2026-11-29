@@ -73,6 +73,18 @@ Capabilities gate platform-admin tasks. `SUPER_ADMIN` has all capabilities impli
 | `IP_RULE_MANAGE` | Create, update, and delete global IP allow/deny rules |
 | `BACKUP_MANAGE` | Create, edit, run, and download scheduled PostgreSQL backup exports |
 
+### Who Can Manage Which Account
+
+`USER_MANAGE` does not put a user above every account. Unless you are a `SUPER_ADMIN`, the following are refused for a `SUPER_ADMIN`, and for an account that holds a platform capability you do not hold or (for an `OPERATOR`) a higher default tenant access than yours:
+
+- editing, deactivating or reactivating the account
+- generating a setup or password reset link, and resetting MFA
+- revoking its sessions, API keys and AI connections from the Security Center
+
+You can manage an account with the same access as yours, and your own. Capabilities and default tenant access you do not hold cannot be granted either. When an account is given more access, setup links that someone else issued for it stop working; generate a new one if the user still needs it.
+
+Creating a user together with a tenant membership needs `USER_MANAGE` **and** `MEMBERSHIP_MANAGE`, and a step-up confirmation. Without `MEMBERSHIP_MANAGE`, create the user on its own and ask someone with that capability to add the membership.
+
 The manager preset grants common operational capabilities (`COMPANY_MANAGE`, `INTEGRATION_MANAGE`, `LAYOUT_MANAGE`, `TAG_MANAGE`, `USER_MANAGE`, `MEMBERSHIP_MANAGE`, `AUDIT_READ`, `SECURITY_READ`, `IP_RULE_MANAGE`). Sensitive capabilities such as `SETTINGS_MANAGE`, `EXPORT_CREATE`, `ALERT_MANAGE`, and `BACKUP_MANAGE` should be granted deliberately.
 
 ## Assigning Global Roles

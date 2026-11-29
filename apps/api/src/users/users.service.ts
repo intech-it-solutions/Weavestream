@@ -24,6 +24,7 @@ import {
   assertActorMayManageTarget,
   assertAnotherActiveSuperAdmin,
   assertMayGrantOperatorAuthority,
+  exceedsAuthority,
   lockSuperAdminRoster,
 } from '../rbac/actor-authority.js';
 
@@ -334,8 +335,9 @@ export class UsersService {
       const before = await tx.user.findUnique({ where: { id } });
       if (!before) throw new NotFoundException();
 
-      // Judged on the locked row: any edit to a SUPER_ADMIN is theirs alone.
-      assertActorMayManageTarget(actor, before.role);
+      // Judged on the locked row: no edit of a SUPER_ADMIN, or of an account
+      // that holds more than the actor does.
+      assertActorMayManageTarget(actor, before);
 
       if (input.isActive === false && before.id === actor.id) {
         throw new BadRequestException('Cannot deactivate yourself');
@@ -473,6 +475,21 @@ export class UsersService {
         },
         select: ADMIN_USER_SELECT,
       });
+
+      // The same for any other raise: an open link may come from someone who
+      // could manage the account as it was but not as it is now. The actor's
+      // own links stay (they may grant what they just granted). The NULL
+      // issuer is named because SQL `<>` skips it.
+      if (exceedsAuthority(before, row)) {
+        await tx.userSetupToken.updateMany({
+          where: {
+            userId: id,
+            consumedAt: null,
+            OR: [{ createdBy: null }, { createdBy: { not: actor.id } }],
+          },
+          data: { consumedAt: new Date() },
+        });
+      }
 
       // CLIENT_USER memberships are READONLY by product rule (MembershipsService
       // and `create` both refuse FULL for a client user): FULL satisfies every
@@ -644,7 +661,7 @@ export class UsersService {
         if (!(await lockUserForAuthorityChange(tx, id))) throw new NotFoundException();
         const user = await tx.user.findUnique({ where: { id } });
         if (!user) throw new NotFoundException();
-        assertActorMayManageTarget(actor, user.role);
+        assertActorMayManageTarget(actor, user);
         if (!user.isActive) throw new ForbiddenException('User is deactivated');
 
         // A re-invite answers a lost password or a suspected compromise. Kill
@@ -708,7 +725,7 @@ export class UsersService {
       if (!(await lockUserForAuthorityChange(tx, id))) throw new NotFoundException();
       const before = await tx.user.findUnique({ where: { id } });
       if (!before) throw new NotFoundException();
-      assertActorMayManageTarget(actor, before.role);
+      assertActorMayManageTarget(actor, before);
 
       await tx.user.update({
         where: { id },

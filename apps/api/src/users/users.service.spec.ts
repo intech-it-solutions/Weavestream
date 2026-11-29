@@ -32,6 +32,7 @@ function makePrisma() {
     apiKey: { updateMany: jest.Mock };
     mcpConnection: { findMany: jest.Mock; updateMany: jest.Mock };
     oAuthArtifact: { deleteMany: jest.Mock };
+    userSetupToken: { updateMany: jest.Mock };
     $queryRaw: jest.Mock;
     $transaction: jest.Mock;
   } = {
@@ -51,6 +52,8 @@ function makePrisma() {
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
     },
     oAuthArtifact: { deleteMany: jest.fn().mockResolvedValue({ count: 3 }) },
+    // Open setup links voided when an edit raises the account.
+    userSetupToken: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
     // The user-row lock in update(): one row means the user exists.
     $queryRaw: jest.fn().mockResolvedValue([{ id: 'locked' }]),
     $transaction: jest.fn(async (fn: (tx: unknown) => unknown) => fn(prisma)),
@@ -298,6 +301,8 @@ describe('UsersService.update role-change auditing', () => {
     prisma.user.findUnique.mockResolvedValue({
       id: 'u-1',
       role: 'CLIENT_USER',
+      globalAccess: null,
+      platformCapabilities: [],
       isActive: true,
       name: 'X',
       timezone: null,
@@ -305,6 +310,8 @@ describe('UsersService.update role-change auditing', () => {
     prisma.user.update.mockResolvedValue({
       id: 'u-1',
       role: 'OPERATOR',
+      globalAccess: 'FULL',
+      platformCapabilities: [],
       isActive: true,
       name: 'X',
       timezone: null,
@@ -574,6 +581,8 @@ describe('UsersService.update self-deactivation guard', () => {
     prisma.user.findUnique.mockResolvedValue({
       id: ACTOR.id,
       role: 'SUPER_ADMIN',
+      globalAccess: null,
+      platformCapabilities: [],
       isActive: true,
       name: 'Me',
       timezone: null,
@@ -598,6 +607,8 @@ describe('UsersService deactivation consequences', () => {
     prisma.user.findUnique.mockResolvedValue({
       id: 'u-1',
       role: 'CLIENT_USER',
+      globalAccess: null,
+      platformCapabilities: [],
       isActive: true,
       name: 'X',
       timezone: null,
@@ -605,6 +616,8 @@ describe('UsersService deactivation consequences', () => {
     prisma.user.update.mockResolvedValue({
       id: 'u-1',
       role: 'CLIENT_USER',
+      globalAccess: null,
+      platformCapabilities: [],
       isActive: false,
       name: 'X',
       timezone: null,
@@ -745,7 +758,7 @@ describe('PATCH/DELETE /users/:id response projection', () => {
       makeCache() as never,
       makeSetupTokens() as never,
     );
-    return { prisma, controller: new UsersController(svc) };
+    return { prisma, controller: new UsersController(svc, {} as never) };
   }
 
   const req = { headers: {}, ip: '127.0.0.1', socket: {} } as never;

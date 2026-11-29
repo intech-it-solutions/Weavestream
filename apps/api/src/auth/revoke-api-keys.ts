@@ -73,6 +73,8 @@ export async function lockUserForAuthorityChange(
  * Share-lock the user row while minting an API key or recording a remote MCP
  * connection. Concurrent mints do not block each other; an authority edit
  * (`lockUserForAuthorityChange`) waits for them, and they wait for it.
+ * Also taken on the owner before an admin revokes their session, key or
+ * connection (`assertActorMayManageOwner`).
  */
 export async function lockUserForDelegatedMint(
   tx: Prisma.TransactionClient,

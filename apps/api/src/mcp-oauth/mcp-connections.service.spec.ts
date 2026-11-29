@@ -20,10 +20,13 @@ function actorOf(role: AuthedUser['role']): AuthedUser {
   };
 }
 
-function build(ownerRole: string) {
+function build(ownerRole: string, authority: Record<string, unknown> = {}) {
+  const owner = { role: ownerRole, globalAccess: null, platformCapabilities: [], ...authority };
   const prisma: {
     mcpConnection: { findFirst: jest.Mock; updateMany: jest.Mock };
     oAuthArtifact: { deleteMany: jest.Mock };
+    user: { findUnique: jest.Mock };
+    $queryRaw: jest.Mock;
     $transaction: jest.Mock;
   } = {
     mcpConnection: {
@@ -32,11 +35,12 @@ function build(ownerRole: string) {
         userId: 'u-9',
         grantId: 'g-1',
         clientId: 'https://client.example.com/meta.json',
-        user: { role: ownerRole },
       }),
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
     },
     oAuthArtifact: { deleteMany: jest.fn().mockResolvedValue({ count: 1 }) },
+    user: { findUnique: jest.fn().mockResolvedValue(owner) },
+    $queryRaw: jest.fn().mockResolvedValue([{ id: 'u-9' }]),
     $transaction: jest.fn(async (fn: (tx: unknown) => unknown) => fn(prisma)),
   };
   const audit = { logWithClient: jest.fn().mockResolvedValue(undefined) };
@@ -63,6 +67,25 @@ describe('McpConnectionsService.revokeAny: SUPER_ADMIN owner', () => {
   it('lets a SUPER_ADMIN revoke a SUPER_ADMIN connection', async () => {
     const { service } = build('SUPER_ADMIN');
     await expect(service.revokeAny(actorOf('SUPER_ADMIN'), CONN_ID, META)).resolves.toEqual({ revoked: 1 });
+  });
+});
+
+describe('McpConnectionsService.revokeAny: owner with more authority than the actor', () => {
+  it.each<[string, Record<string, unknown>]>([
+    ['a capability the actor lacks', { platformCapabilities: ['SETTINGS_MANAGE'] }],
+    ['a higher globalAccess', { globalAccess: 'READONLY' }],
+  ])('refuses: %s', async (_label, authority) => {
+    const { service, prisma, audit } = build('OPERATOR', authority);
+    await expect(service.revokeAny(actorOf('OPERATOR'), CONN_ID, META)).rejects.toBeInstanceOf(ForbiddenException);
+    expect(prisma.mcpConnection.updateMany).not.toHaveBeenCalled();
+    expect(audit.logWithClient).not.toHaveBeenCalled();
+    const lock = prisma.$queryRaw.mock.calls[0]![0] as { strings: string[]; values: unknown[] };
+    expect(lock.strings.join('?')).toMatch(/FROM users WHERE id = \?::uuid FOR SHARE/);
+    expect(lock.values).toEqual(['u-9']);
+    expect(prisma.user.findUnique).toHaveBeenCalledWith({
+      where: { id: 'u-9' },
+      select: { role: true, globalAccess: true, platformCapabilities: true },
+    });
   });
 });
 

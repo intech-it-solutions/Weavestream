@@ -1,9 +1,9 @@
-import { ConflictException, ForbiddenException } from '@nestjs/common';
+import { ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import type { GlobalAccess, PlatformCapability, UserRole } from '@weavestream/shared';
 import type { AuthedUser } from '../common/current-user.decorator.js';
+import { lockUserForDelegatedMint } from '../auth/revoke-api-keys.js';
 
-type ActorRole = Pick<AuthedUser, 'role'>;
 type ActorAuthority = Pick<AuthedUser, 'role' | 'globalAccess' | 'platformCapabilities'>;
 
 export interface OperatorAuthority {
@@ -11,22 +11,104 @@ export interface OperatorAuthority {
   platformCapabilities?: readonly PlatformCapability[];
 }
 
+/** The authority of an account someone acts on. */
+export interface TargetAuthority {
+  role: UserRole;
+  globalAccess: GlobalAccess | null;
+  platformCapabilities: readonly PlatformCapability[];
+}
+
+const TARGET_AUTHORITY_SELECT = {
+  role: true,
+  globalAccess: true,
+  platformCapabilities: true,
+} as const satisfies Prisma.UserSelect;
+
 const GLOBAL_ACCESS_RANK: Record<GlobalAccess, number> = { NONE: 0, READONLY: 1, FULL: 2 };
 
 function rankOf(access: GlobalAccess | null | undefined): number {
   return access ? GLOBAL_ACCESS_RANK[access] : 0;
 }
 
+// The two comparisons every authority rule here is built from: who may act
+// on whom, and who may grant what.
+
+/** The capabilities in `wanted` that `base` does not hold. */
+function capabilitiesBeyond(
+  base: Pick<TargetAuthority, 'platformCapabilities'>,
+  wanted: readonly PlatformCapability[],
+): PlatformCapability[] {
+  const held = new Set(base.platformCapabilities);
+  return wanted.filter((cap) => !held.has(cap));
+}
+
 /**
- * Holding `user.manage` does not make an actor a SUPER_ADMIN. Every
- * operation that can reset or take over another account (re-invite, MFA
- * reset, edit, deactivate, session or key revocation) refuses a
- * SUPER_ADMIN target unless the actor is one too.
+ * Is `access` above `base`'s own level? `globalAccess` counts for an OPERATOR
+ * only, as in the permission resolver.
  */
-export function assertActorMayManageTarget(actor: ActorRole, targetRole: UserRole): void {
-  if (targetRole === 'SUPER_ADMIN' && actor.role !== 'SUPER_ADMIN') {
+function globalAccessBeyond(
+  base: Pick<TargetAuthority, 'role' | 'globalAccess'>,
+  access: GlobalAccess | null | undefined,
+): boolean {
+  return rankOf(access) > (base.role === 'OPERATOR' ? rankOf(base.globalAccess) : 0);
+}
+
+/**
+ * True when `account` holds something `base` does not: a platform capability
+ * (checked whatever the role, as the permission resolver does) or, for an
+ * OPERATOR, a higher `globalAccess`. SUPER_ADMIN is not judged here.
+ */
+export function exceedsAuthority(base: TargetAuthority, account: TargetAuthority): boolean {
+  return (
+    capabilitiesBeyond(base, account.platformCapabilities).length > 0 ||
+    (account.role === 'OPERATOR' && globalAccessBeyond(base, account.globalAccess))
+  );
+}
+
+/**
+ * Holding `user.manage` does not put an actor above every account. Each
+ * operation that can reset or take over another account (re-invite, MFA
+ * reset, edit, deactivate, session, key or connection revocation) refuses,
+ * unless the actor is a SUPER_ADMIN:
+ *   - a SUPER_ADMIN target;
+ *   - a target that holds any authority the actor lacks (`exceedsAuthority`).
+ *     Otherwise resetting that account and signing in to it would hand the
+ *     actor that authority.
+ *
+ * Equal authority is allowed, so peers, and an actor working on their own
+ * account, are not refused. Where the row is locked, pass the locked row.
+ */
+export function assertActorMayManageTarget(actor: ActorAuthority, target: TargetAuthority): void {
+  if (actor.role === 'SUPER_ADMIN') return;
+  if (target.role === 'SUPER_ADMIN') {
     throw new ForbiddenException('Only SUPER_ADMIN can act on a SUPER_ADMIN account');
   }
+  if (exceedsAuthority(actor, target)) {
+    throw new ForbiddenException('Cannot act on an account that holds access you do not hold');
+  }
+}
+
+/**
+ * `assertActorMayManageTarget` for the owner of a session, API key or AI
+ * connection: share-locks the owner's row, then judges what it holds. The
+ * lock makes a concurrent raise of the owner wait, or be seen.
+ *
+ * Lock order: owner row first, then the session / key / connection row, as in
+ * `lockUserForAuthorityChange` callers (user row, then what hangs off it).
+ * The super-admin roster lock is taken before any user row and never here, so
+ * the two cannot wait on each other. A SUPER_ADMIN is never refused, so
+ * nothing is locked for one.
+ */
+export async function assertActorMayManageOwner(
+  tx: Prisma.TransactionClient,
+  actor: ActorAuthority,
+  ownerId: string,
+): Promise<void> {
+  if (actor.role === 'SUPER_ADMIN') return;
+  await lockUserForDelegatedMint(tx, ownerId);
+  const owner = await tx.user.findUnique({ where: { id: ownerId }, select: TARGET_AUTHORITY_SELECT });
+  if (!owner) throw new NotFoundException();
+  assertActorMayManageTarget(actor, owner);
 }
 
 /**
@@ -48,10 +130,9 @@ export function assertMayGrantOperatorAuthority(
   if (actor.role === 'SUPER_ADMIN') return;
 
   if (requested.platformCapabilities !== undefined) {
-    const alreadyHeld = new Set(held?.platformCapabilities ?? []);
-    const actorHolds = new Set(actor.platformCapabilities);
-    const missing = requested.platformCapabilities.filter(
-      (cap) => !alreadyHeld.has(cap) && !actorHolds.has(cap),
+    const missing = capabilitiesBeyond(
+      { platformCapabilities: [...actor.platformCapabilities, ...(held?.platformCapabilities ?? [])] },
+      requested.platformCapabilities,
     );
     if (missing.length > 0) {
       throw new ForbiddenException(
@@ -63,7 +144,7 @@ export function assertMayGrantOperatorAuthority(
   if (
     requested.globalAccess !== undefined &&
     requested.globalAccess !== (held?.globalAccess ?? undefined) &&
-    rankOf(requested.globalAccess) > rankOf(actor.globalAccess)
+    globalAccessBeyond(actor, requested.globalAccess)
   ) {
     throw new ForbiddenException('Cannot grant global access above your own');
   }

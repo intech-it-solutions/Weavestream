@@ -19,10 +19,13 @@ function actorOf(role: AuthedUser['role']): AuthedUser {
   };
 }
 
-function build(ownerRole: string) {
+function build(ownerRole: string, authority: Record<string, unknown> = {}) {
+  const owner = { role: ownerRole, globalAccess: null, platformCapabilities: [], ...authority };
   const prisma: {
     session: { findUnique: jest.Mock; update: jest.Mock };
     apiKey: { findFirst: jest.Mock; updateMany: jest.Mock };
+    user: { findUnique: jest.Mock };
+    $queryRaw: jest.Mock;
     $transaction: jest.Mock;
   } = {
     session: {
@@ -30,16 +33,17 @@ function build(ownerRole: string) {
         id: 's-1',
         userId: 'u-9',
         revokedAt: null,
-        user: { role: ownerRole },
       }),
       update: jest.fn().mockResolvedValue(undefined),
     },
     apiKey: {
       findFirst: jest
         .fn()
-        .mockResolvedValue({ id: 'k-1', userId: 'u-9', name: 'key', user: { role: ownerRole } }),
+        .mockResolvedValue({ id: 'k-1', userId: 'u-9', name: 'key' }),
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
     },
+    user: { findUnique: jest.fn().mockResolvedValue(owner) },
+    $queryRaw: jest.fn().mockResolvedValue([{ id: 'u-9' }]),
     $transaction: jest.fn(async (fn: (tx: unknown) => unknown) => fn(prisma)),
   };
   const audit = { log: jest.fn(), logWithClient: jest.fn().mockResolvedValue(undefined) };
@@ -82,5 +86,48 @@ describe('H1: security center revokes on a SUPER_ADMIN owner', () => {
     const { service } = build('SUPER_ADMIN');
     await expect(service.revokeSession(actorOf('SUPER_ADMIN'), 's-1', META)).resolves.toEqual({ revoked: 1 });
     await expect(service.revokeApiKey(actorOf('SUPER_ADMIN'), 'k-1', META)).resolves.toEqual({ revoked: 1 });
+  });
+});
+
+describe('security center revokes on an owner with more authority than the actor', () => {
+  it.each<[string, Record<string, unknown>]>([
+    ['a capability the actor lacks', { platformCapabilities: ['SETTINGS_MANAGE'] }],
+    ['a higher globalAccess', { globalAccess: 'FULL' }],
+  ])('refuses the session and the API key: %s', async (_label, authority) => {
+    const { service, prisma, audit } = build('OPERATOR', authority);
+    await expect(service.revokeSession(actorOf('OPERATOR'), 's-1', META)).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(service.revokeApiKey(actorOf('OPERATOR'), 'k-1', META)).rejects.toBeInstanceOf(ForbiddenException);
+    expect(prisma.session.update).not.toHaveBeenCalled();
+    expect(prisma.apiKey.updateMany).not.toHaveBeenCalled();
+    expect(audit.logWithClient).not.toHaveBeenCalled();
+  });
+
+  it('allows an owner with equal authority', async () => {
+    const { service } = build('OPERATOR', { globalAccess: 'READONLY', platformCapabilities: ['USER_MANAGE'] });
+    await expect(service.revokeSession(actorOf('OPERATOR'), 's-1', META)).resolves.toEqual({ revoked: 1 });
+    await expect(service.revokeApiKey(actorOf('OPERATOR'), 'k-1', META)).resolves.toEqual({ revoked: 1 });
+  });
+
+  it('judges the owner under a share lock on their row, then revokes', async () => {
+    for (const run of ['revokeSession', 'revokeApiKey'] as const) {
+      const { service, prisma } = build('OPERATOR');
+      await service[run](actorOf('OPERATOR'), 'x-1', META);
+      const lock = prisma.$queryRaw.mock.calls[0]![0] as { strings: string[]; values: unknown[] };
+      expect(lock.strings.join('?')).toMatch(/FROM users WHERE id = \?::uuid FOR SHARE/);
+      expect(lock.values).toEqual(['u-9']);
+      expect(prisma.user.findUnique).toHaveBeenCalledWith({
+        where: { id: 'u-9' },
+        select: { role: true, globalAccess: true, platformCapabilities: true },
+      });
+      const write = run === 'revokeSession' ? prisma.session.update : prisma.apiKey.updateMany;
+      const order = [prisma.$queryRaw, prisma.user.findUnique, write].map((m) => m.mock.invocationCallOrder[0]!);
+      expect([...order].sort((x, y) => x - y)).toEqual(order);
+    }
+  });
+
+  it('locks nothing for a SUPER_ADMIN actor, who is never refused', async () => {
+    const { service, prisma } = build('OPERATOR');
+    await service.revokeSession(actorOf('SUPER_ADMIN'), 's-1', META);
+    expect(prisma.$queryRaw).not.toHaveBeenCalled();
   });
 });

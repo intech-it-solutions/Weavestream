@@ -90,3 +90,40 @@ describe('UserActions invite re-issue', () => {
     expect(toast.push).toHaveBeenCalledWith('Could not generate setup link.', 'danger');
   });
 });
+
+describe('UserActions refused by the API', () => {
+  beforeEach(() => jest.clearAllMocks());
+
+  it('shows why an MFA reset was refused', async () => {
+    apiFetch.mockResolvedValue({
+      ok: false,
+      status: 403,
+      data: null,
+      problem: { detail: 'Cannot act on an account that holds access you do not hold' },
+    });
+    render(<UserActions user={USER} isSelf={false} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Reset MFA' }));
+    const buttons = screen.getAllByRole('button', { name: 'Reset MFA' });
+    await act(async () => {
+      fireEvent.click(buttons[buttons.length - 1]!);
+    });
+    expect(toast.push).toHaveBeenCalledWith(
+      'Cannot act on an account that holds access you do not hold',
+      'danger',
+    );
+  });
+
+  it('shows why a setup link was refused', async () => {
+    apiFetch.mockResolvedValue({
+      ok: false,
+      status: 403,
+      data: null,
+      problem: { detail: 'Cannot act on an account that holds access you do not hold' },
+    });
+    await generateLink();
+    expect(toast.push).toHaveBeenCalledWith(
+      'Cannot act on an account that holds access you do not hold',
+      'danger',
+    );
+  });
+});

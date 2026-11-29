@@ -5,6 +5,7 @@ import { AuthService } from '../auth/auth.service.js';
 import { fakeSsoConfig } from '../sso/sso-config.fake.js';
 import { SetupTokenService } from './setup-token.service.js';
 import { lockUserForAuthorityChange } from '../auth/revoke-api-keys.js';
+import { assertActorMayManageOwner } from '../rbac/actor-authority.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import type { AuthedUser } from '../common/current-user.decorator.js';
 import { FULL_PASSWORD_ACCESS } from '../passwords/password-access-policy.js';
@@ -161,6 +162,8 @@ describeIfDb('super-admin roster and setup-link races (DB)', () => {
       where: { id: TARGET },
       data: {
         role: 'CLIENT_USER',
+        globalAccess: null,
+        platformCapabilities: [],
         isActive: true,
         deactivatedAt: null,
         passwordHash: null,
@@ -308,5 +311,80 @@ describeIfDb('super-admin roster and setup-link races (DB)', () => {
         await prisma.userSetupToken.count({ where: { userId: TARGET, consumedAt: null } }),
       ).toBe(0);
     }
+  });
+
+  it('refuses a re-issue that was queued behind a raise above the issuer', async () => {
+    await prisma.user.update({ where: { id: TARGET }, data: { role: 'OPERATOR', globalAccess: 'NONE' } });
+    let commitRaise!: () => void;
+    const mayCommit = new Promise<void>((r) => (commitRaise = r));
+    let raisePid!: (pid: number) => void;
+    const raiseLocked = new Promise<number>((r) => (raisePid = r));
+    const raise = prisma.$transaction(
+      async (tx) => {
+        await lockUserForAuthorityChange(tx, TARGET);
+        raisePid(await backendPid(tx));
+        await tx.user.update({ where: { id: TARGET }, data: { platformCapabilities: ['SETTINGS_MANAGE'] } });
+        await mayCommit;
+      },
+      { timeout: 15_000 },
+    );
+    const holder = await raiseLocked;
+    const outcome = users.reissueInvite(OPERATOR_ACTOR, TARGET, META).then(
+      () => 'issued' as const,
+      (e: unknown) => e,
+    );
+    await untilBlockedBy(holder);
+    commitRaise();
+    await raise;
+
+    expect(await outcome).toBeInstanceOf(ForbiddenException);
+    expect(await prisma.userSetupToken.count({ where: { userId: TARGET } })).toBe(0);
+  });
+
+  it('a raise voids links issued by others or by no one, and keeps the raising admin\'s own', async () => {
+    await prisma.user.update({ where: { id: TARGET }, data: { role: 'OPERATOR', globalAccess: 'NONE' } });
+    const token = (tokenHash: string, createdBy: string | null) => ({
+      userId: TARGET,
+      tokenHash: `raise-spec-${tokenHash}-${randomUUID()}`,
+      expiresAt: new Date(Date.now() + 3_600_000),
+      createdBy,
+    });
+    await prisma.userSetupToken.createMany({
+      data: [token('operator', OPERATOR), token('nobody', null), token('raiser', SA_ONE)],
+    });
+    await users.update(SUPER_ONE, TARGET, { globalAccess: 'FULL' }, META);
+    const live = await prisma.userSetupToken.findMany({
+      where: { userId: TARGET, consumedAt: null },
+      select: { createdBy: true },
+    });
+    expect(live).toEqual([{ createdBy: SA_ONE }]);
+  });
+
+  it('refuses an admin revocation that was queued behind a raise of the owner', async () => {
+    await prisma.user.update({ where: { id: TARGET }, data: { role: 'OPERATOR', globalAccess: 'NONE' } });
+    let commitRaise!: () => void;
+    const mayCommit = new Promise<void>((r) => (commitRaise = r));
+    let raisePid!: (pid: number) => void;
+    const raiseLocked = new Promise<number>((r) => (raisePid = r));
+    const raise = prisma.$transaction(
+      async (tx) => {
+        await lockUserForAuthorityChange(tx, TARGET);
+        raisePid(await backendPid(tx));
+        await tx.user.update({ where: { id: TARGET }, data: { globalAccess: 'FULL' } });
+        await mayCommit;
+      },
+      { timeout: 15_000 },
+    );
+    const holder = await raiseLocked;
+    const outcome = prisma
+      .$transaction((tx) => assertActorMayManageOwner(tx, OPERATOR_ACTOR, TARGET), { timeout: 15_000 })
+      .then(
+        () => 'allowed' as const,
+        (e: unknown) => e,
+      );
+    await untilBlockedBy(holder);
+    commitRaise();
+    await raise;
+    expect(await outcome).toBeInstanceOf(ForbiddenException);
   });
 });
