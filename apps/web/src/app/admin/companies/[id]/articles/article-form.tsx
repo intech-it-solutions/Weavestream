@@ -115,7 +115,7 @@ export function ArticleForm({
   const [folderId, setFolderId] = useState<string | null>(
     article?.folderId ?? initialFolderId ?? null,
   );
-  const [visibleToClients, setVisibleToClients] = useState(article?.visibleToClients ?? true);
+  const [visibleToClients, setVisibleToClients] = useState(article?.visibleToClients ?? false);
   const [editorMode, setEditorMode] = useState<ArticleEditorMode>(
     article?.editorMode ?? defaultEditorMode,
   );

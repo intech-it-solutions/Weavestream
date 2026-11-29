@@ -105,6 +105,7 @@ export const articleReconstructionInputSchema = z
     folderSlug: z.string().min(1).max(80).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).optional(),
     folderName: z.string().trim().min(1).max(200).optional(),
     markdown: z.string().min(1),
+    /** Part of the input contract; not written. An article starts hidden. */
     visibleToClients: z.boolean(),
   })
   .strict()

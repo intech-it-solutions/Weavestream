@@ -36,7 +36,6 @@ export interface ArticleIntegrationWriteInput {
   folderName?: string;
   sourceFingerprintUnchanged?: boolean;
   markdown: string;
-  visibleToClients: boolean;
 }
 
 export interface ArticleIntegrationWritePort {
@@ -92,7 +91,6 @@ export class ArticleTargetWriter implements ReconstructionWriter<ArticleReconstr
           ctx.previousProvenance?.sourceFingerprint != null &&
           ctx.previousProvenance.sourceFingerprint === input.source.fingerprint,
         markdown: input.markdown,
-        visibleToClients: input.visibleToClients,
       });
       return completedOutcome(ctx, input, result);
     } catch (error) {

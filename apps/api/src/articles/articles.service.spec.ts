@@ -1779,6 +1779,59 @@ describe('ArticlesService', () => {
       ).rejects.toBeInstanceOf(BadRequestException);
     });
 
+    describe('the client flag is never turned on from history', () => {
+      const rows = (live: boolean, version: boolean) => ({
+        articles: [publishedRow({ visibleToClients: live })],
+        versions: [
+          v1Row({ visibleToClients: version }),
+          v1Row({ id: 'av-2', version: 2, title: 'Later', visibleToClients: live }),
+        ],
+      });
+      it.each([
+        // [article now, restored version, result]
+        [false, true, false],
+        [false, false, false],
+        [true, true, true],
+        // What was internal when it was written is not shown by a restore.
+        [true, false, false],
+      ])('article %s, version %s: restoring gives %s', async (live, version, expected) => {
+        const { svc, articles } = mkSvc(rows(live, version));
+        await svc.restoreVersion(actor(), 'c-1', 'art-1', 1, meta());
+        expect(articles[0]!.visibleToClients).toBe(expected);
+      });
+
+      it.each([
+        [false, true, false],
+        [true, false, false],
+        [true, true, true],
+      ])('article %s, last version %s: discarding a draft gives %s', async (live, version, expected) => {
+        const { svc, articles } = mkSvc({
+          articles: [publishedRow({ visibleToClients: live })],
+          versions: [
+            v1Row({ visibleToClients: version }),
+            v1Row({ id: 'av-d', version: 2, isDraft: true, visibleToClients: true }),
+          ],
+        });
+        await svc.discardDraft(actor(), 'c-1', 'art-1', meta());
+        expect(articles[0]!.visibleToClients).toBe(expected);
+      });
+
+      it('un-archiving brings an article back hidden and audits it', async () => {
+        const { svc, articles, audit } = mkSvc({
+          articles: [publishedRow({ visibleToClients: true, archivedAt: new Date(1) })],
+          versions: [v1Row()],
+        });
+        await svc.restore(actor(), 'c-1', 'art-1', meta());
+        expect(articles[0]).toMatchObject({ archivedAt: null, visibleToClients: false });
+        expect(audit.log).toHaveBeenCalledWith(
+          expect.objectContaining({
+            before: expect.objectContaining({ visibleToClients: true }),
+            after: expect.objectContaining({ visibleToClients: false }),
+          }),
+        );
+      });
+    });
+
     it('listVersions excludes drafts and orders newest-first', async () => {
       const { svc } = mkSvc({
         articles: [publishedRow()],
@@ -2265,11 +2318,11 @@ describe('never-published drafts — "Save draft" on a new article (#117)', () =
     return { ...stubs, svc, enqueue };
   }
 
-  async function createDraft(svc: ArticlesService) {
+  async function createDraft(svc: ArticlesService, over: { visibleToClients?: boolean } = {}) {
     return svc.create(
       actor(),
       'c-1',
-      { title: 'Work in progress', content: doc('first pass') } as never,
+      { title: 'Work in progress', content: doc('first pass'), ...over } as never,
       meta(),
       { draft: true },
     );
@@ -2352,9 +2405,17 @@ describe('never-published drafts — "Save draft" on a new article (#117)', () =
     expect(restored).toMatchObject({ hasDraft: true, isPublished: false });
   });
 
+  it('a draft that says nothing about clients stays hidden after Publish', async () => {
+    const { svc, articles } = setup();
+    const created = await createDraft(svc);
+    expect(created.visibleToClients).toBe(false);
+    await svc.update(actor(), 'c-1', created.id, { title: 'Ready' }, meta());
+    expect(articles.find((a) => a.id === created.id)!.visibleToClients).toBe(false);
+  });
+
   it('hides a never-published draft from client users until Publish', async () => {
     const { svc, articles, versions } = setup();
-    const created = await createDraft(svc); // "Visible to clients" defaults on
+    const created = await createDraft(svc, { visibleToClients: true });
     const client = actor({ role: 'CLIENT_USER' });
 
     // The live row is the client gate: pinned hidden. The intent is kept
@@ -2404,7 +2465,7 @@ describe('never-published drafts — "Save draft" on a new article (#117)', () =
 
   it('a draft write queued behind a Publish does not re-hide the article', async () => {
     const { svc, articles, prisma } = setup();
-    const created = await createDraft(svc);
+    const created = await createDraft(svc, { visibleToClients: true });
 
     // Reproduce the race: the draft write has already read the article,
     // then a Publish commits before its transaction starts. The publish

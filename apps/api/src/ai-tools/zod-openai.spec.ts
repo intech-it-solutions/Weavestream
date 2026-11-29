@@ -80,7 +80,7 @@ const LEGACY_ARTICLE_TOOLS = [
           },
           visible_to_clients: {
             type: ['boolean', 'null'],
-            description: 'Defaults to true. Use null for the default.',
+            description: 'Not applied: a person decides whether clients see the article. Use null.',
           },
           summary: {
             type: ['string', 'null'],

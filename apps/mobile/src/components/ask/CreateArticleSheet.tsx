@@ -63,11 +63,6 @@ export function CreateArticleSheet({
     () => splitMarkdownTitleAndBody(view.markdown ?? ''),
     [view.markdown],
   );
-  const proposedVisible =
-    typeof (call.arguments as Record<string, unknown>).visible_to_clients ===
-    'boolean'
-      ? ((call.arguments as Record<string, unknown>).visible_to_clients as boolean)
-      : false;
 
   const [pane, setPane] = useState<'form' | 'org'>('form');
   const [pickedOrg, setPickedOrg] = useState<Org | null>(null);
@@ -83,8 +78,8 @@ export function CreateArticleSheet({
     setPickedOrg(null);
     setTitle(marker?.title ?? view.title ?? parsed.title);
     setFolderId(marker?.folderId ?? null);
-    setVisibleToClients(marker?.visibleToClients ?? proposedVisible);
-  }, [open, marker, view.title, parsed.title, proposedVisible]);
+    setVisibleToClients(marker?.visibleToClients ?? false);
+  }, [open, marker, view.title, parsed.title]);
 
   const locked = marker !== undefined;
   const chosenCompanyId = lockedCompanyId ?? pickedOrg?.id ?? null;

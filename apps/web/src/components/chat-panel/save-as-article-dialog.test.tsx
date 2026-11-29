@@ -87,7 +87,6 @@ describe('SaveAsArticleDialog — destination locks', () => {
         markdown={'# LLM title\n\nBody'}
         defaultCompanyId={null}
         defaultTitle="LLM title"
-        defaultVisibleToClients={false}
         pendingCreate={MARKER}
         applyToolCall={applyToolCall}
         onClose={jest.fn()}

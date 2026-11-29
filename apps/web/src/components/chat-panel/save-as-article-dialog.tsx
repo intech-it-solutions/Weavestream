@@ -57,7 +57,6 @@ export function SaveAsArticleDialog({
   markdown,
   defaultCompanyId,
   defaultTitle,
-  defaultVisibleToClients,
   pendingCreate,
   lockedCompanyId,
   applyToolCall,
@@ -93,12 +92,6 @@ export function SaveAsArticleDialog({
    */
   defaultTitle?: string;
   /**
-   * Initial value for the "Visible to clients" checkbox. Defaults to
-   * `false` to preserve the safer free-form save behavior. Tool-call
-   * callers can opt in when the LLM proposed `visible_to_clients: true`.
-   */
-  defaultVisibleToClients?: boolean;
-  /**
    * When provided, the dialog calls this handler on submit instead of
    * hitting `POST /companies/:id/articles` directly. Used by the chat
    * `create_article` Apply flow so the article creation goes through
@@ -133,7 +126,7 @@ export function SaveAsArticleDialog({
   const [folders, setFolders] = useState<FolderNode[]>([]);
   const [folderId, setFolderId] = useState<string | null>(pendingCreate?.folderId ?? null);
   const [visibleToClients, setVisibleToClients] = useState(
-    pendingCreate?.visibleToClients ?? defaultVisibleToClients ?? false,
+    pendingCreate?.visibleToClients ?? false,
   );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -141,10 +134,10 @@ export function SaveAsArticleDialog({
   useEffect(() => {
     if (!open) return;
     setTitle(initialTitle);
-    setVisibleToClients(pendingCreate?.visibleToClients ?? defaultVisibleToClients ?? false);
+    setVisibleToClients(pendingCreate?.visibleToClients ?? false);
     setError(null);
     setSaving(false);
-  }, [open, initialTitle, defaultVisibleToClients, pendingCreate]);
+  }, [open, initialTitle, pendingCreate]);
 
   const effectiveDefaultCompanyId = lockedId ?? defaultCompanyId;
   useEffect(() => {

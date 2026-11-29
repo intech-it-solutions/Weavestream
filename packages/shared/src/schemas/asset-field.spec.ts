@@ -1,4 +1,22 @@
-import { dropdownOptionsSchema, multiselectOptionsSchema } from './asset-field.js';
+import {
+  createAssetFieldSchema,
+  dropdownOptionsSchema,
+  multiselectOptionsSchema,
+  saveAssetFieldsSchema,
+} from './asset-field.js';
+
+describe('field visibility to clients', () => {
+  const field = { name: 'Serial', slug: 'serial', fieldType: 'TEXT' as const };
+
+  it('is off for a new field that does not say', () => {
+    expect(createAssetFieldSchema.parse(field).visibleToClients).toBe(false);
+  });
+
+  it('is left unsaid, not defaulted, in a whole-list save', () => {
+    const { fields } = saveAssetFieldsSchema.parse({ fields: [{ ...field, position: 0, isPrimary: true }] });
+    expect(fields[0]!.visibleToClients).toBeUndefined();
+  });
+});
 
 describe('choice option slugs', () => {
   const dup = {

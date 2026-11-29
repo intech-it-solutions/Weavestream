@@ -171,7 +171,6 @@ const input = {
   slug: 'runbook',
   folderId: null,
   markdown: '# Runbook',
-  visibleToClients: false,
 };
 
 describe('ArticlesService integration system writes', () => {
@@ -216,6 +215,24 @@ describe('ArticlesService integration system writes', () => {
       expect.objectContaining({ data: expect.objectContaining({ articleId: ids.article, isDraft: false, changeReason: `integration:${ids.integration}` }) }),
     );
     expect(audit.logWithClient).toHaveBeenCalledWith(tx, expect.objectContaining({ entityId: ids.article }));
+  });
+
+  it('creates hidden from clients, whatever the source says', async () => {
+    const { service, tx } = setup();
+    await service.writeFromIntegration({ ...input, visibleToClients: true } as never);
+    const args = tx.article.create.mock.calls[0] as unknown as [{ data: object }];
+    expect(args[0].data).toMatchObject({ visibleToClients: false });
+  });
+
+  it('never writes the client flag on an update, so a shown article stays shown', async () => {
+    const { service, tx } = setup({ bound: article({ visibleToClients: true }), binding: binding() });
+    // The flag alone is not a change to sync.
+    await expect(
+      service.writeFromIntegration({ ...input, existingTargetId: ids.article }),
+    ).resolves.toMatchObject({ change: 'unchanged' });
+    await service.writeFromIntegration({ ...input, existingTargetId: ids.article, markdown: '# Updated' });
+    const args = tx.article.updateMany.mock.calls[0] as unknown as [{ data: object }];
+    expect(args[0].data).not.toHaveProperty('visibleToClients');
   });
 
   it('creates a new published version when a verified source article changes', async () => {

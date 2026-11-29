@@ -654,9 +654,7 @@ export class ChatToolCallService {
       // dialog over the LLM-supplied `args.folder_id` /
       // `args.visible_to_clients` / `args.title`. The dialog forces a
       // pick from the live company tree, so a stray LLM hallucination
-      // can never reach the articles service. `?? true` mirrors the
-      // articles service default so the marker records the EFFECTIVE
-      // visibility.
+      // can never reach the articles service.
       return {
         companyId: scopeCompanyId,
         title: overrides?.title ?? parsed.data.title,
@@ -664,7 +662,8 @@ export class ChatToolCallService {
         visibleToClients:
           overrides !== undefined
             ? overrides.visibleToClients
-            : (parsed.data.visible_to_clients ?? true),
+            : // Only a person shows an article to clients, never the model.
+              false,
       };
     }
     if (toolCall.name === 'update_article') {

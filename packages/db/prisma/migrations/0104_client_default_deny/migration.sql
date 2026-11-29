@@ -2,7 +2,7 @@
 -- says so and the portal is on for its company. Everything starts hidden.
 --
 -- Additive: new columns, one new table, new defaults. Existing `true` values of
--- asset_fields, articles and search_index are reset to false and cannot be
+-- asset_fields, articles, article drafts and search_index are reset to false and cannot be
 -- restored from the database. passwords and monitored_domains already start
 -- hidden and are not changed.
 --
@@ -60,6 +60,8 @@ ALTER TABLE "client_visibility_type_rules"
 -- Resets. The article trigger (0009) clears each article's search row.
 UPDATE "asset_fields" SET "visible_to_clients" = false WHERE "visible_to_clients";
 UPDATE "articles" SET "visible_to_clients" = false WHERE "visible_to_clients";
+-- A draft stores the value Publish will apply; until now that started as true.
+UPDATE "article_versions" SET "visible_to_clients" = false WHERE "is_draft" AND "visible_to_clients";
 
 -- No asset field is client visible any more, so no asset has public text.
 UPDATE "search_index"

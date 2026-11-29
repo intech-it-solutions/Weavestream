@@ -536,7 +536,7 @@ export class AssetLayoutsService {
     // "AssetField · <field name> on <layout>" without joining extra
     // tables. Previously these rows set `entityId: null`, which made
     // them impossible to trace back to a specific field.
-    const addedAudits: Array<{ id: string; slug: string; name: string; fieldType: FieldType }> = [];
+    const addedAudits: Array<{ id: string; slug: string; name: string; fieldType: FieldType; visibleToClients: boolean }> = [];
     const updatedAudits: Array<{
       id: string;
       slug: string;
@@ -603,6 +603,7 @@ export class AssetLayoutsService {
         const position = i;
         if (f.id && existingById.has(f.id)) {
           const old = existingById.get(f.id)!;
+          const visibleToClients = f.visibleToClients ?? old.visibleToClients;
           await tx.assetField.update({
             where: { id: f.id },
             data: {
@@ -611,7 +612,7 @@ export class AssetLayoutsService {
               position,
               isRequired: f.isRequired,
               isUniquePerCompany: f.isUniquePerCompany,
-              visibleToClients: f.visibleToClients,
+              visibleToClients,
               isPrimary: f.isPrimary,
               showInTable: f.showInTable,
               options: f.options as Prisma.InputJsonValue,
@@ -623,7 +624,7 @@ export class AssetLayoutsService {
             position,
             isRequired: f.isRequired,
             isUniquePerCompany: f.isUniquePerCompany,
-            visibleToClients: f.visibleToClients,
+            visibleToClients,
             isPrimary: f.isPrimary,
             showInTable: f.showInTable,
             options: f.options,
@@ -650,7 +651,7 @@ export class AssetLayoutsService {
               position,
               isRequired: f.isRequired,
               isUniquePerCompany: f.isUniquePerCompany,
-              visibleToClients: f.visibleToClients,
+              visibleToClients: f.visibleToClients ?? false,
               isPrimary: f.isPrimary,
               showInTable: f.showInTable,
               options: f.options as Prisma.InputJsonValue,
@@ -661,6 +662,7 @@ export class AssetLayoutsService {
             slug: created.slug,
             name: created.name,
             fieldType: created.fieldType,
+            visibleToClients: created.visibleToClients,
           });
         }
       }
@@ -695,6 +697,7 @@ export class AssetLayoutsService {
           fieldName: a.name,
           slug: a.slug,
           fieldType: a.fieldType,
+          visibleToClients: a.visibleToClients,
         },
       });
     }
@@ -878,6 +881,7 @@ export class AssetLayoutsService {
           fieldName: field.name,
           slug: field.slug,
           fieldType: field.fieldType,
+          visibleToClients: field.visibleToClients,
         },
       });
       return { layout, field, created: true };

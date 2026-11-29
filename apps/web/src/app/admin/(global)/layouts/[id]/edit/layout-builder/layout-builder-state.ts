@@ -85,7 +85,7 @@ export function fieldsFromTemplate(
     fieldType: f.fieldType,
     isRequired: f.isRequired ?? false,
     isUniquePerCompany: false,
-    visibleToClients: f.visibleToClients ?? true,
+    visibleToClients: f.visibleToClients ?? false,
     // Templates should always mark a primary, but fall back to the
     // first field if one is missing so the Save validator (which
     // requires exactly one primary) doesn't reject on load.
@@ -158,7 +158,7 @@ function addField(
     fieldType,
     isRequired: false,
     isUniquePerCompany: false,
-    visibleToClients: true,
+    visibleToClients: false,
     isPrimary: !hasPrimary,
     showInTable: false,
     options: defaultOptionsFor(fieldType),

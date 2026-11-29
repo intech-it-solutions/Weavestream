@@ -349,8 +349,6 @@ export function ToolCallCard({
     state.pageContext?.companyId ?? state.companyContext?.companyId ?? null;
   const proposedTitle =
     typeof args.title === 'string' && args.title.trim() ? args.title : undefined;
-  const proposedVisibleToClients =
-    typeof args.visible_to_clients === 'boolean' ? args.visible_to_clients : false;
 
   return (
     <div
@@ -487,7 +485,6 @@ export function ToolCallCard({
           pendingCreate={toolCall.pendingCreate}
           lockedCompanyId={scopeCompanyId}
           defaultCompanyId={dialogDefaultCompanyId}
-          defaultVisibleToClients={proposedVisibleToClients}
           dialogTitle="Create article from suggestion"
           submitLabel="Create article"
           applyToolCall={async ({ companyId, title, folderId, visibleToClients }) => {

@@ -68,7 +68,6 @@ export interface IntegrationArticleWriteInput {
   folderName?: string;
   sourceFingerprintUnchanged?: boolean;
   markdown: string;
-  visibleToClients: boolean;
 }
 
 export interface IntegrationArticleWriteResult {
@@ -407,7 +406,10 @@ export class ArticlesService {
     if (!row) throw new NotFoundException();
     const out = this.serialize(row, actor.role);
     out.isStarred = await this.stars.isStarred(actor.id, 'article', id);
-    Object.assign(out, await this.resolveDraftState(companyId, id));
+    // Draft state is internal editing state, as in the list.
+    if (!isClientReader(actor.role)) {
+      Object.assign(out, await this.resolveDraftState(companyId, id));
+    }
     await this.hydrateActors([out]);
     // M4: where a record came from (integration ids and names) is staff
     // information; a client reader gets the key with an empty list.
@@ -432,7 +434,9 @@ export class ArticlesService {
     if (!row) throw new NotFoundException();
     const out = this.serialize(row, actor.role);
     out.isStarred = await this.stars.isStarred(actor.id, 'article', row.id);
-    Object.assign(out, await this.resolveDraftState(companyId, row.id));
+    if (!isClientReader(actor.role)) {
+      Object.assign(out, await this.resolveDraftState(companyId, row.id));
+    }
     await this.hydrateActors([out]);
     if (!isClientReader(actor.role)) {
       out.provenance = await readTargetProvenance(this.prisma, {
@@ -509,7 +513,7 @@ export class ArticlesService {
     // tools). A never-published draft keeps it false so clients cannot
     // see it; the author's choice is stored on the draft row and applied
     // by Publish (see `update`).
-    const intendedVisible = normalized.visibleToClients ?? true;
+    const intendedVisible = normalized.visibleToClients ?? false;
     const data = {
       ...(opts?.id ? { id: opts.id } : {}),
       companyId,
@@ -1055,7 +1059,6 @@ export class ArticlesService {
         folderId: input.folderId,
         editorMode: 'markdown',
         markdownSource: input.markdown,
-        visibleToClients: input.visibleToClients,
       }) as Extract<CreateArticleInput, { editorMode: 'markdown' }>;
     } catch {
       return articleBlocked(input.companyId, 'validation', 'Article input failed native validation.', 'native_validation');
@@ -1193,7 +1196,6 @@ export class ArticlesService {
         folderId: native.folderId ?? null,
         title: native.title,
         slug: sourceSlug,
-        visibleToClients: native.visibleToClients ?? true,
         ...body,
       };
       const restored = bound?.archivedAt != null;
@@ -1202,7 +1204,6 @@ export class ArticlesService {
         bound.folderId !== data.folderId ||
         bound.title !== data.title ||
         bound.slug !== data.slug ||
-        bound.visibleToClients !== data.visibleToClients ||
         bound.editorMode !== data.editorMode ||
         bound.markdownSource !== data.markdownSource;
       return { data, restored, changed };
@@ -1303,6 +1304,9 @@ export class ArticlesService {
           data: {
             companyId: input.companyId,
             ...data,
+            // An integration never shows an article to clients, and an update
+            // never touches what a person chose.
+            visibleToClients: false,
             createdBy: INTEGRATION_WRITE_ACTOR,
             updatedBy: INTEGRATION_WRITE_ACTOR,
             // Gate-aware settle/pending stamp; no inline enqueue (see
@@ -1583,7 +1587,8 @@ export class ArticlesService {
     await this.assertSlugFree(companyId, existing.slug, id);
     await this.prisma.article.updateMany({
       where: { id, companyId },
-      data: { archivedAt: null, updatedBy: actor.id },
+      // Comes back hidden: showing it again is a new decision.
+      data: { archivedAt: null, visibleToClients: false, updatedBy: actor.id },
     });
     const updated = await this.prisma.article.findFirstOrThrow({
       where: { id, companyId },
@@ -1596,8 +1601,8 @@ export class ArticlesService {
       companyId,
       ip: meta.ip,
       userAgent: meta.userAgent,
-      before: { archivedAt: existing.archivedAt },
-      after: { archivedAt: null },
+      before: { archivedAt: existing.archivedAt, visibleToClients: existing.visibleToClients },
+      after: { archivedAt: null, visibleToClients: false },
     });
     const out = this.serialize(updated, actor.role);
     // Archive keeps the draft of a never-published article, so ask.
@@ -1970,6 +1975,10 @@ export class ArticlesService {
     // `assertSlugFree(..., excludeId: id)` inside `update`.
     // An html version is re-sanitised on the way back in (update()), so
     // a restore can never resurrect markup a later allowlist removes.
+    //
+    // The client flag is not restored: history never turns it on. A version
+    // that was internal when it was written still hides the article.
+    const keepHidden = target.visibleToClients ? {} : { visibleToClients: false };
     const input: UpdateArticleInput =
       target.editorMode === 'html'
         ? {
@@ -1979,7 +1988,7 @@ export class ArticlesService {
             editorMode: 'html',
             htmlSource: target.htmlSource ?? '',
             excerpt: target.excerpt,
-            visibleToClients: target.visibleToClients,
+            ...keepHidden,
           }
         : target.editorMode === 'markdown'
         ? {
@@ -1989,7 +1998,7 @@ export class ArticlesService {
             editorMode: 'markdown',
             markdownSource: target.markdownSource ?? '',
             excerpt: target.excerpt,
-            visibleToClients: target.visibleToClients,
+            ...keepHidden,
           }
         : {
             title: target.title,
@@ -1998,7 +2007,7 @@ export class ArticlesService {
             editorMode: 'tiptap',
             content: (target.content as Prisma.JsonValue) as never,
             excerpt: target.excerpt,
-            visibleToClients: target.visibleToClients,
+            ...keepHidden,
           };
 
     const updated = await this.update(actor, companyId, id, input, meta);
@@ -2420,7 +2429,8 @@ export class ArticlesService {
       title: v.title,
       slug: v.slug,
       folderId: v.folderId,
-      visibleToClients: v.visibleToClients,
+      // Only ever hides: a stored version must not show the article again.
+      ...(v.visibleToClients ? {} : { visibleToClients: false }),
       editorMode: v.editorMode,
       content:
         v.content == null

@@ -108,16 +108,17 @@ describe('CreateArticleSheet — org rule', () => {
     // No picker affordance — the row is display-only.
     expect(screen.queryByText('Choose organization')).toBeNull();
 
-    // Prefills: title from the LLM args, visibility from the proposal.
+    // Prefills: title from the LLM args. Visibility never: the proposal asks
+    // for shown, the person has to choose it.
     expect(screen.getByPlaceholderText('Article title')).toHaveValue('Drafted title');
-    expect(screen.getByRole('switch')).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByRole('switch')).toHaveAttribute('aria-checked', 'false');
 
     fireEvent.click(screen.getByRole('button', { name: 'Create article' }));
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
     expect(onSubmit).toHaveBeenCalledWith(CO, {
       title: 'Drafted title',
       folderId: null,
-      visibleToClients: true,
+      visibleToClients: false,
     });
   });
 

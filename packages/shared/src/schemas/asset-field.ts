@@ -187,7 +187,7 @@ export const createAssetFieldSchema = z.object({
   position: z.number().int().min(0).optional(),
   isRequired: z.boolean().default(false),
   isUniquePerCompany: z.boolean().default(false),
-  visibleToClients: z.boolean().default(true),
+  visibleToClients: z.boolean().default(false),
   isPrimary: z.boolean().default(false),
   showInTable: z.boolean().default(false),
   options: z.record(z.string(), z.unknown()).default({}),
@@ -237,7 +237,8 @@ export const saveAssetFieldsSchema = z.object({
         position: z.number().int().min(0),
         isRequired: z.boolean().default(false),
         isUniquePerCompany: z.boolean().default(false),
-        visibleToClients: z.boolean().default(true),
+        // Omitted: an existing field keeps its value, a new one is hidden.
+        visibleToClients: z.boolean().optional(),
         isPrimary: z.boolean().default(false),
         showInTable: z.boolean().default(false),
         options: z.record(z.string(), z.unknown()).default({}),

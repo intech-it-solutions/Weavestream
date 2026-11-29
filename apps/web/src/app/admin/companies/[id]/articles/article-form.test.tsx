@@ -180,7 +180,8 @@ describe('ArticleForm editor layout', () => {
     const title = screen.getByPlaceholderText('Article title…');
     expect(title.parentElement).toHaveStyle({ maxWidth: '920px' });
     expect(screen.getByLabelText('Folder')).toBeInTheDocument();
-    expect(screen.getByLabelText('Visible to clients')).toBeChecked();
+    // A new article starts hidden from clients.
+    expect(screen.getByLabelText('Visible to clients')).not.toBeChecked();
     expect(screen.getByText('Linked items')).toBeInTheDocument();
     expect(screen.getByText('Attachments')).toBeInTheDocument();
     expect(screen.getAllByText('Save the article first to add items here.')).toHaveLength(2);

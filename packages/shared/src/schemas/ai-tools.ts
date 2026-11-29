@@ -146,7 +146,7 @@ export const createArticleToolInputSchema = z.object({
   visible_to_clients: z
     .boolean()
     .optional()
-    .describe('Defaults to true. Use null for the default.'),
+    .describe('Not applied: a person decides whether clients see the article. Use null.'),
   summary: z
     .string()
     .max(1000)

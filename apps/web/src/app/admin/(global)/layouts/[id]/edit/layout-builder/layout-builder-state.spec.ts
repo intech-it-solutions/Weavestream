@@ -56,6 +56,11 @@ describe('add', () => {
     expect(s.selectedKey).toBe('n1');
   });
 
+  it('adds a field hidden from clients', () => {
+    const s = reduce(stateOf(), { type: 'add', fieldType: 'TEXT', key: 'n1' });
+    expect(s.fields[0]!.visibleToClients).toBe(false);
+  });
+
   it('never adds a second primary', () => {
     const s = reduce(stateOf(field('a', { isPrimary: true })), {
       type: 'add',
@@ -323,6 +328,17 @@ describe('fieldsFromTemplate', () => {
     );
     expect(rows.map((r) => r.isPrimary)).toEqual([false, true]);
     expect(rows[1]!.options).toEqual({ version: 'any', allowCidr: true });
+  });
+
+  it('hides fields from clients unless the template says otherwise', () => {
+    const rows = fieldsFromTemplate(
+      [
+        { name: 'Name', slug: 'name', fieldType: 'TEXT' },
+        { name: 'Site', slug: 'site', fieldType: 'TEXT', visibleToClients: true },
+      ],
+      makeKey,
+    );
+    expect(rows.map((r) => r.visibleToClients)).toEqual([false, true]);
   });
 
   it('never marks a non-tabular type as a table column', () => {

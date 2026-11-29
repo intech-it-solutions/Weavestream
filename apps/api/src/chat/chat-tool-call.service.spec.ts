@@ -788,6 +788,23 @@ describe('ChatToolCallService — ownership-constrained settle claim (5b W0.4)',
     );
   });
 
+  it('a proposal nobody confirmed is created hidden, even when the model asks for shown', async () => {
+    const { svc, articles } = makeService({
+      toolCall: createCall({
+        arguments: { title: 'Guide', markdown: '# x', visible_to_clients: true } as never,
+      }),
+      turnContext: { companyId: CO_UUID },
+    });
+    await applyCreate(svc, undefined);
+    expect(articles.create).toHaveBeenCalledWith(
+      ACTOR,
+      CO_UUID,
+      expect.objectContaining({ visibleToClients: false }),
+      META,
+      expect.anything(),
+    );
+  });
+
   it('rejects a mismatched retry with the stable recovery code and does no article work', async () => {
     const { svc, articles } = makeService({
       toolCall: createCall({ pendingCreate: MARKER }),

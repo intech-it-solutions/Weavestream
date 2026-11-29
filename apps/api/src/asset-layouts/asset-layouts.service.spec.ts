@@ -362,7 +362,7 @@ describe('AssetLayoutsService.saveFields search reindex', () => {
       registry as never,
       searchIndex as never,
     );
-    return { service, searchIndex };
+    return { service, searchIndex, tx, audit };
   }
 
   function save(service: AssetLayoutsService, field: MockFieldRow, options: Record<string, unknown>) {
@@ -381,6 +381,46 @@ describe('AssetLayoutsService.saveFields search reindex', () => {
     const { service, searchIndex } = harness(field);
     await save(service, field, CHOICES_AFTER);
     expect(searchIndex.reindexLayout).toHaveBeenCalledWith('l-1');
+  });
+
+  it.each([true, false])('keeps the stored client flag (%s) when a save does not name it', async (stored) => {
+    const field = makeField({ visibleToClients: stored });
+    const { service, searchIndex, tx } = harness(field);
+    const { visibleToClients: _omit, ...unsaid } = field;
+    await save(service, unsaid as never, field.options as never);
+    expect(tx.assetField.update).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ visibleToClients: stored }) }),
+    );
+    expect(searchIndex.reindexLayout).not.toHaveBeenCalled();
+  });
+
+  it('creates a new field hidden when a save does not name the flag, and audits the flag', async () => {
+    const field = makeField();
+    const { service, tx, audit } = harness(field);
+    tx.assetField.create.mockImplementation(async ({ data }: { data: object }) => ({ id: 'f-new', ...data }));
+    const row = { ...field, position: 0 };
+    await service.saveFields(
+      OPERATOR,
+      'l-1',
+      {
+        fields: [
+          row,
+          { name: 'Serial', slug: 'serial', fieldType: 'TEXT', position: 1, isRequired: false,
+            isUniquePerCompany: false, isPrimary: false, showInTable: false, options: {} },
+        ],
+      } as never,
+      {},
+      META,
+    );
+    expect(tx.assetField.create).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ slug: 'serial', visibleToClients: false }) }),
+    );
+    expect(audit.log).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'layout.field.added',
+        after: expect.objectContaining({ visibleToClients: false }),
+      }),
+    );
   });
 
   it('does not reindex when a non-choice field changes its options', async () => {
