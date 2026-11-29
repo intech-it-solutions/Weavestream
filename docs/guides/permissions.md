@@ -81,7 +81,9 @@ Capabilities gate platform-admin tasks. `SUPER_ADMIN` has all capabilities impli
 - generating a setup or password reset link, and resetting MFA
 - revoking its sessions, API keys and AI connections from the Security Center
 
-You can manage an account with the same access as yours, and your own. Capabilities and default tenant access you do not hold cannot be granted either. When an account is given more access, setup links that someone else issued for it stop working; generate a new one if the user still needs it.
+Only platform capabilities and global access (default tenant access) are compared. Company memberships and password allow-lists are **not** compared, so an account that reaches more companies or passwords through them can still be managed by someone with `USER_MANAGE`.
+
+You can manage an account whose capabilities and global access equal yours, and your own. Capabilities and global access you do not hold cannot be granted either. When an account is given more capabilities or global access, or stops being a `CLIENT_USER`, setup links that someone else issued for it stop working; generate a new one if the user still needs it.
 
 Creating a user together with a tenant membership needs `USER_MANAGE` **and** `MEMBERSHIP_MANAGE`, and a step-up confirmation. Without `MEMBERSHIP_MANAGE`, create the user on its own and ask someone with that capability to add the membership.
 

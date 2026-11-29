@@ -106,8 +106,7 @@ describe('redactPublicLinkPath: invite / setup tokens', () => {
 });
 
 describe('redactPublicLinkPath: cost and equivalence', () => {
-  // Generous: a linear scan of 64 KB takes about a millisecond, the old
-  // backtracking form took many seconds.
+  // Generous: a linear scan of 64 KB takes about a millisecond.
   const BOUND_MS = 500;
   const KB64 = 64 * 1024;
   const fill = (unit: string) => unit.repeat(Math.ceil(KB64 / unit.length));
