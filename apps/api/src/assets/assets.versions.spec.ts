@@ -1143,6 +1143,9 @@ describe('asset version history: redaction (erasure)', () => {
     if (live) {
       await expect(restore).resolves.toBeDefined();
       expect(write).toHaveBeenCalledTimes(1);
+      // Reads match the stored id exactly, so it is written as the column answers it.
+      const input = (write.mock.calls as unknown as Array<Array<{ fieldValues?: object }>>)[0]![4]!;
+      expect(Object.values(input.fieldValues!)).toEqual([[ref]]);
     } else {
       await expect(restore).rejects.toThrow(`"${name}" refers to something deleted`);
       expect(write).not.toHaveBeenCalled();

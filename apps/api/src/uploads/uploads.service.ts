@@ -1446,6 +1446,13 @@ export class UploadsService {
     const items: SerializedUpload[] = [];
     const batch = client ? CLIENT_LIST_BATCH : limit + 1;
     let cursor = opts.cursor;
+    // Nor may the place of a file the reader cannot see decide the page.
+    if (client && cursor) {
+      const from = await this.prisma.upload.findFirst({ where: { AND: [where, { id: cursor }] } });
+      if (!from || (await this.presentForList(companyId, [from], opts)).length === 0) {
+        return { items: [], nextCursor: null };
+      }
+    }
     for (;;) {
       const rows = await this.prisma.upload.findMany({
         where,

@@ -698,6 +698,17 @@ function collectReferences(
   }
 }
 
+/**
+ * A restored tag or asset-link value with its ids in lower case, as the id
+ * columns answer them: reads match a stored id exactly, and an older version
+ * may hold another case. Other values are returned as they are.
+ */
+function lowerCaseReferences(fieldType: string, value: unknown): unknown {
+  if (fieldType !== 'TAGS' && fieldType !== 'ASSET_REFERENCE') return value;
+  const lower = (v: unknown): unknown => (typeof v === 'string' && UUID_RE.test(v) ? v.toLowerCase() : v);
+  return Array.isArray(value) ? [...new Set(value.map(lower))] : lower(value);
+}
+
 interface UpdateOptions {
   changeReason?: string;
   /**
@@ -756,6 +767,14 @@ export class AssetsService {
     const limit = Math.min(Math.max(options.limit ?? 50, 1), 200);
     const where = await this.buildListWhere(actor, companyId, options);
 
+    // The place of a row the reader may not see must not decide the page.
+    if (options.cursor && isClientReader(actor.role)) {
+      const from = await this.prisma.asset.findFirst({
+        where: { AND: [where, { id: options.cursor }] },
+        select: { id: true },
+      });
+      if (!from) return { items: [], nextCursor: null };
+    }
     const items = await this.prisma.asset.findMany({
       where,
       // `id` is the unique tie-breaker Prisma cursor pagination needs:
@@ -1787,7 +1806,7 @@ export class AssetsService {
       const refs: RestoreReferences = { uploads: new Map(), tags: new Map(), assets: new Map() };
       for (const fieldId of wantFieldIds) {
         const field = readableById.get(fieldId)!;
-        const target = fieldId in stored ? stored[fieldId] : null;
+        const target = lowerCaseReferences(field.fieldType, fieldId in stored ? stored[fieldId] : null);
         // Skip fields already at the historical value: it avoids re-validating
         // untouched data (options may have tightened since) and keeps the
         // new version's changedFields honest.

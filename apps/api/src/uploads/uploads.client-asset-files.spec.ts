@@ -277,12 +277,17 @@ describe('client photo pages', () => {
       upload({ id: `p${String(i).padStart(3, '0')}`, visibleToClients: i % 100 === 99 }),
     );
     const { service, prisma } = build([], []);
+    prisma.upload.findFirst.mockImplementation(
+      async (a: { where: { AND: Array<{ id?: string }> } }) => all.find((r) => r.id === a.where.AND[1]!.id) ?? null,
+    );
     prisma.upload.findMany.mockImplementation(
       async (a: { take: number; cursor?: { id: string } }) => {
         const from = a.cursor ? all.findIndex((r) => r.id === a.cursor!.id) + 1 : 0;
         return all.slice(from, from + a.take);
       },
     );
+    // A hidden file is no place to start from, so no page says what follows it.
+    expect(await service.listPhotos(CO, { actor: clientActor, limit: 2, cursor: 'p098' })).toEqual({ items: [], nextCursor: null });
     const first = await service.listPhotos(CO, { actor: clientActor, limit: 2 });
     expect(first.items.map((r) => r.id)).toEqual(['p099', 'p199']);
     expect(first.nextCursor).toBe('p199');

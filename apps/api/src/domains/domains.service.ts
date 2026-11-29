@@ -160,6 +160,14 @@ export class DomainsService {
     if (options.q) where.hostname = { contains: options.q, mode: 'insensitive' };
     Object.assign(where, clientOnly(actor.role));
 
+    // The place of a row the reader may not see must not decide the page.
+    if (options.cursor && isClientReader(actor.role)) {
+      const from = await this.prisma.monitoredDomain.findFirst({
+        where: { AND: [where, { id: options.cursor }] },
+        select: { id: true },
+      });
+      if (!from) return { items: [], nextCursor: null };
+    }
     const rows = await this.prisma.monitoredDomain.findMany({
       where,
       orderBy: [{ archivedAt: 'asc' }, { hostname: 'asc' }],

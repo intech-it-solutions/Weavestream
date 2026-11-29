@@ -181,6 +181,14 @@ export class CompaniesService {
       where.id = { in: allowed };
     }
     if (client) Object.assign(where, clientCompanyWhere());
+    // The place of a row the reader may not see must not decide the page.
+    if (client && options.cursor) {
+      const from = await this.prisma.company.findFirst({
+        where: { AND: [where, { id: options.cursor }] },
+        select: { id: true },
+      });
+      if (!from) return { items: [], nextCursor: null };
+    }
 
     // Phase 9b.3: sort by `updatedAt desc` when the caller asks — used
     // by the operator home "Recent companies" widget. Default ordering
