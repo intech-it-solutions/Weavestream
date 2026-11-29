@@ -691,9 +691,9 @@ function collectReferences(
       if (typeof uploadId === 'string' && UUID_RE.test(uploadId)) refs.uploads.set(uploadId.toLowerCase(), field.name);
     } else if (field.fieldType === 'TAGS') {
       // Legacy non-UUID values are dropped on read anyway (`validTagIds`).
-      if (typeof v === 'string' && UUID_RE.test(v)) refs.tags.set(v, field.name);
+      if (typeof v === 'string' && UUID_RE.test(v)) refs.tags.set(v.toLowerCase(), field.name);
     } else if (field.fieldType === 'ASSET_REFERENCE') {
-      if (typeof v === 'string' && UUID_RE.test(v)) refs.assets.set(v, field.name);
+      if (typeof v === 'string' && UUID_RE.test(v)) refs.assets.set(v.toLowerCase(), field.name);
     }
   }
 }

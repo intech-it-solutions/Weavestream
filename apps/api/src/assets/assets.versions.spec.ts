@@ -1124,6 +1124,31 @@ describe('asset version history: redaction (erasure)', () => {
     expect(w.versions).toHaveLength(before);
   });
 
+  // A uuid column answers in lower case whatever case it was asked in.
+  it.each([
+    ['tag', F_TAGS, TAG, 'Tags', true],
+    ['tag', F_TAGS, TAG, 'Tags', false],
+    ['asset link', F_LINK, GONE_ASSET, 'Uplink', true],
+    ['asset link', F_LINK, GONE_ASSET, 'Uplink', false],
+  ])('looks a %s in field %s up in lower case (%s, "%s", live: %s)', async (kind, fieldId, ref, name, live) => {
+    const w = await history();
+    const stored = ref.toUpperCase();
+    expect(stored).not.toBe(ref);
+    (w.versions[0]!['fieldValues'] as Record<string, unknown>)[fieldId] = [stored];
+    w.liveTags.delete(TAG);
+    if (live && kind === 'tag') w.liveTags.add(TAG);
+    if (live && kind !== 'tag') w.assets.push({ ...w.assets[0]!, id: ref });
+    const write = jest.spyOn(w.service as never, 'updateWithin' as never).mockResolvedValue(null as never);
+    const restore = w.service.restoreVersion(staff, CO, w.id, 1, meta, [fieldId]);
+    if (live) {
+      await expect(restore).resolves.toBeDefined();
+      expect(write).toHaveBeenCalledTimes(1);
+    } else {
+      await expect(restore).rejects.toThrow(`"${name}" refers to something deleted`);
+      expect(write).not.toHaveBeenCalled();
+    }
+  });
+
   it('refuses a per-field restore of a redacted value', async () => {
     const w = await history();
     await w.service.redactVersions(staff, CO, w.id, { fieldId: F_INTERNAL, version: 1 }, meta);
