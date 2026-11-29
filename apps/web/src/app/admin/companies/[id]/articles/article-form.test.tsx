@@ -967,6 +967,38 @@ describe('ArticleForm client visibility', () => {
     expect(screen.getByText(APPLIES)).toBeInTheDocument();
   });
 
+  it.each(['Save draft', 'Publish'])('sends a box left off on purpose with %s, even when it looked off before', async (how) => {
+    mockApiFetch.mockResolvedValue(ok);
+    open({ visibleToClients: false });
+    fireEvent.click(box());
+    fireEvent.click(box());
+    if (how === 'Publish') publish();
+    else saveDraft();
+    await waitFor(() => expect(mockApiFetch).toHaveBeenCalledTimes(1));
+    expect(bodyOf(0)).toMatchObject({ visibleToClients: false });
+  });
+
+  it('a box left off on purpose does not follow a flag someone else turned on', async () => {
+    let finish!: (v: never) => void;
+    mockApiFetch
+      .mockReturnValueOnce(new Promise((r) => { finish = r as never; }) as never)
+      .mockResolvedValue({ ok: true, status: 200, data: { revision: 10, hasDraft: true, visibleToClients: false } } as never);
+    open({ visibleToClients: false });
+    typeTitle('Text');
+    saveDraft();
+    await waitFor(() => expect(mockApiFetch).toHaveBeenCalledTimes(1));
+    fireEvent.click(box());
+    fireEvent.click(box());
+    // Shown by someone else meanwhile: the save that was under way says so.
+    await act(async () => {
+      finish({ ok: true, status: 200, data: { revision: 9, hasDraft: true, visibleToClients: true } } as never);
+    });
+    expect(box()).not.toBeChecked();
+    publish();
+    await waitFor(() => expect(mockApiFetch).toHaveBeenCalledTimes(2));
+    expect(bodyOf(1)).toMatchObject({ visibleToClients: false });
+  });
+
   it('follows a flag someone else changed, and never sends it back', async () => {
     mockApiFetch.mockResolvedValue({ ok: true, status: 200, data: { revision: 9, hasDraft: true, visibleToClients: false } } as never);
     open({ visibleToClients: true });
@@ -1035,6 +1067,32 @@ describe('ArticleForm client visibility', () => {
       publish();
       await waitFor(() => expect(mockApiFetch).toHaveBeenCalledTimes(1));
       expect(bodyOf(0)).toMatchObject({ visibleToClients: true, loadedRevision: 8 });
+    });
+
+    it('keeps an untick, still unsaved, through the refresh and the next save', async () => {
+      mockApiFetch.mockResolvedValue({ ok: true, status: 200, data: { revision: 9, hasDraft: true, visibleToClients: false } } as never);
+      const { rerender } = render(form({ visibleToClients: true }));
+      fireEvent.click(box());
+      apply();
+      expect(box()).not.toBeChecked();
+      expect(screen.getByText('unsaved')).toBeInTheDocument();
+      rerender(form({ visibleToClients: true, revision: 8 }));
+      expect(box()).not.toBeChecked();
+      saveDraft();
+      await waitFor(() => expect(mockApiFetch).toHaveBeenCalledTimes(1));
+      expect(bodyOf(0)).toMatchObject({ visibleToClients: false, draft: true });
+    });
+
+    it('a dropped tick is not an untick: the next save sends no flag', async () => {
+      mockApiFetch.mockResolvedValue(ok);
+      render(form({ visibleToClients: false }));
+      fireEvent.click(box());
+      apply();
+      expect(screen.queryByText('unsaved')).not.toBeInTheDocument();
+      typeTitle('Text');
+      saveDraft();
+      await waitFor(() => expect(mockApiFetch).toHaveBeenCalledTimes(1));
+      expect(bodyOf(0)).not.toHaveProperty('visibleToClients');
     });
 
     it('shows the true flag when it changed meanwhile', () => {

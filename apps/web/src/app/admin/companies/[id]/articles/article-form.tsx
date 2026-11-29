@@ -121,13 +121,21 @@ export function ArticleForm({
   const [liveVisible, setLiveVisible] = useState(article?.visibleToClients ?? false);
   const liveVisibleRef = useRef(liveVisible);
   const [visibleToClients, setVisibleToClients] = useState(liveVisible);
+  const visibleRef = useRef(visibleToClients);
+  visibleRef.current = visibleToClients;
   const tickPending = visibleToClients && !liveVisible;
+  // Clicks on the box, and how many of them a save has carried. A box left
+  // off by an unsaved click is sent even if the flag was believed off: that
+  // belief may be old, and hiding is never wrong.
+  const boxClicks = useRef(0);
+  const boxSaved = useRef(0);
   /** Take over the server's flag; the box follows unless it was changed here. */
   const adoptLiveFlag = useCallback((next: boolean) => {
     const known = liveVisibleRef.current;
     liveVisibleRef.current = next;
     setLiveVisible(next);
-    setVisibleToClients((box) => (box === known ? next : box));
+    const chosen = boxClicks.current !== boxSaved.current;
+    setVisibleToClients((box) => (box !== known || (chosen && !box) ? box : next));
   }, []);
   const [editorMode, setEditorMode] = useState<ArticleEditorMode>(
     article?.editorMode ?? defaultEditorMode,
@@ -285,7 +293,13 @@ export function ArticleForm({
       setFormatSwitchPending(false);
       setError(null);
     }
-    setDirty(false);
+    // A tick was one of the unsaved edits the apply replaced. An untick
+    // stays, unsaved, until a save carries it.
+    const untick =
+      !visibleRef.current && (liveVisibleRef.current || boxClicks.current !== boxSaved.current);
+    if (!untick) boxSaved.current = boxClicks.current;
+    setVisibleToClients((box) => box && liveVisibleRef.current);
+    setDirty(untick);
     // The AI apply endpoint saves explicitly (never `draft: true`),
     // which promotes/clears any in-progress autosave draft on the
     // server. Mirror that here so the editor's "draft" tag doesn't
@@ -297,8 +311,6 @@ export function ArticleForm({
     // refreshes (below), so stop claiming one.
     if (revisionRef.current !== null) appliedOn.current = revisionRef.current;
     revisionRef.current = null;
-    // A tick was one of the unsaved edits the apply replaced.
-    setVisibleToClients(liveVisibleRef.current);
   },
     [setDirty],
   );
@@ -444,11 +456,12 @@ export function ArticleForm({
     const sentSeq = editSeq.current;
     // Same for the flag: what was chosen here, not what an earlier queued
     // save may report. Only Publish turns it on.
-    const changed = visibleToClients !== liveVisible && (kind === 'publish' || !visibleToClients);
-    const flag = changed ? visibleToClients : undefined;
+    const clicks = boxClicks.current;
+    const off = !visibleToClients && (liveVisible || clicks !== boxSaved.current);
+    const flag = off ? false : tickPending && kind === 'publish' ? true : undefined;
     const leavesPage = mode === 'create' || kind === 'publish';
     if (leavesPage) setFormLocked(true);
-    const run = saveQueue.current.then(() => runSubmit(kind, sentSeq, flag));
+    const run = saveQueue.current.then(() => runSubmit(kind, sentSeq, flag, clicks));
     saveQueue.current = run.then(
       () => undefined,
       // A failed save already reported itself; the queue only orders
@@ -481,6 +494,7 @@ export function ArticleForm({
     kind: 'publish' | 'draft' | 'autosave',
     sentSeq: number,
     flag: boolean | undefined,
+    clicks: number,
   ): Promise<boolean> {
     const manual = kind !== 'autosave';
     setError(null);
@@ -577,6 +591,7 @@ export function ArticleForm({
       setError(problemMessage(res.problem) ?? 'Save failed');
       return false;
     }
+    if (flag !== undefined) boxSaved.current = Math.max(boxSaved.current, clicks);
     if (typeof res.data?.visibleToClients === 'boolean') {
       adoptLiveFlag(res.data.visibleToClients);
     }
@@ -743,9 +758,10 @@ export function ArticleForm({
         }}
         visibleToClients={visibleToClients}
         onVisibilityChange={(next) => {
+          boxClicks.current += 1;
           setVisibleToClients(next);
           // Hiding is saved with a draft; a tick waits for Publish.
-          if (liveVisible) markDirty();
+          if (liveVisible || !next) markDirty();
         }}
         tickPending={tickPending}
       />
