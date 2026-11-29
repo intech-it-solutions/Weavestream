@@ -190,7 +190,7 @@ export class UsersService {
       }
     }
 
-    const { user, membership } = await this.prisma.$transaction(async (tx) => {
+    const { user, membership, invite } = await this.prisma.$transaction(async (tx) => {
       const createdUser = await tx.user.create({
         data: {
           email: input.email.toLowerCase(),
@@ -224,15 +224,15 @@ export class UsersService {
         });
       }
 
-      return { user: createdUser, membership: createdMembership };
+      // In the transaction: the account is not visible to anyone until it
+      // commits, so no edit can land between it and its first link.
+      const createdInvite = await this.setupTokens.issue(createdUser.id, actor.id, tx);
+
+      return { user: createdUser, membership: createdMembership, invite: createdInvite };
     });
 
-    // Invite token + audit entries happen after the transaction — they
-    // don't need to share the tx (setup tokens run their own small tx
-    // and audit is fire-and-forget). The user and membership rows are
-    // already durable.
-    const invite = await this.setupTokens.issue(user.id, actor.id);
-
+    // Audit entries happen after the transaction: the user, membership and
+    // invite rows are already durable.
     await this.audit.log({
       actorId: actor.id,
       action: 'user.create',
@@ -477,10 +477,14 @@ export class UsersService {
       });
 
       // The same for any other raise: an open link may come from someone who
-      // could manage the account as it was but not as it is now. The actor's
-      // own links stay (they may grant what they just granted). The NULL
-      // issuer is named because SQL `<>` skips it.
-      if (exceedsAuthority(before, row)) {
+      // could manage the account as it was but not as it is now. Leaving
+      // CLIENT_USER is a raise too, whatever else is set: the client limits
+      // (read-only, `visibleToClients`) stop applying. The actor's own links
+      // stay (they may grant what they just granted). The NULL issuer is
+      // named because SQL `<>` skips it.
+      const leavesClientRole =
+        isRoleChange && before.role === 'CLIENT_USER' && input.role !== 'SUPER_ADMIN';
+      if (leavesClientRole || exceedsAuthority(before, row)) {
         await tx.userSetupToken.updateMany({
           where: {
             userId: id,

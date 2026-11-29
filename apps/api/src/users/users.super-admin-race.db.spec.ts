@@ -4,7 +4,7 @@ import { UsersService } from './users.service.js';
 import { AuthService } from '../auth/auth.service.js';
 import { fakeSsoConfig } from '../sso/sso-config.fake.js';
 import { SetupTokenService } from './setup-token.service.js';
-import { lockUserForAuthorityChange } from '../auth/revoke-api-keys.js';
+import { lockUserForAuthorityChange, lockUserForDelegatedMint } from '../auth/revoke-api-keys.js';
 import { assertActorMayManageOwner } from '../rbac/actor-authority.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import type { AuthedUser } from '../common/current-user.decorator.js';
@@ -386,5 +386,75 @@ describeIfDb('super-admin roster and setup-link races (DB)', () => {
     commitRaise();
     await raise;
     expect(await outcome).toBeInstanceOf(ForbiddenException);
+  });
+
+  it('two admins can re-invite each other at the same time', async () => {
+    // One holds its target's row; the other's re-invite writes a link naming
+    // that same user as its issuer. It must finish without waiting for them.
+    let release!: () => void;
+    const mayCommit = new Promise<void>((r) => (release = r));
+    let locked!: () => void;
+    const isLocked = new Promise<void>((r) => (locked = r));
+    const holder = prisma.$transaction(
+      async (tx) => {
+        await lockUserForAuthorityChange(tx, SA_ONE);
+        locked();
+        await mayCommit;
+      },
+      { timeout: 15_000 },
+    );
+    await isLocked;
+    const reissue = users.reissueInvite(SUPER_ONE, SA_TWO, META);
+    let timer: NodeJS.Timeout | undefined;
+    const outcome = await Promise.race([
+      reissue.then(() => 'issued' as const),
+      new Promise<'blocked'>((r) => (timer = setTimeout(() => r('blocked'), 3_000))),
+    ]).finally(() => {
+      clearTimeout(timer);
+      release();
+    });
+    await holder;
+    await reissue;
+    expect(outcome).toBe('issued');
+
+    for (let i = 0; i < ROUNDS; i++) {
+      const results = await Promise.allSettled([
+        users.reissueInvite(SUPER_ONE, SA_TWO, META),
+        users.reissueInvite(SUPER_TWO, SA_ONE, META),
+      ]);
+      results.forEach(expectNoDeadlock);
+      expect(results.map((r) => r.status)).toEqual(['fulfilled', 'fulfilled']);
+    }
+  });
+
+  it('the row lock still excludes another authority change and a delegated mint', async () => {
+    for (const second of [lockUserForAuthorityChange, lockUserForDelegatedMint]) {
+      let release!: () => void;
+      const mayCommit = new Promise<void>((r) => (release = r));
+      let pid!: (p: number) => void;
+      const holderPid = new Promise<number>((r) => (pid = r));
+      const holder = prisma.$transaction(
+        async (tx) => {
+          await lockUserForAuthorityChange(tx, TARGET);
+          pid(await backendPid(tx));
+          await mayCommit;
+        },
+        { timeout: 15_000 },
+      );
+      const heldBy = await holderPid; // the lock is taken before the waiter starts
+      const waiter = prisma.$transaction(async (tx) => void (await second(tx, TARGET)), { timeout: 15_000 });
+      try {
+        await untilBlockedBy(heldBy);
+      } finally {
+        release();
+      }
+      await Promise.all([holder, waiter]);
+    }
+  });
+
+  it('a user leaving the client role loses links issued by others', async () => {
+    await setupTokens.issue(TARGET, OPERATOR);
+    await users.update(SUPER_ONE, TARGET, { role: 'CONTRACTOR' }, META);
+    expect(await prisma.userSetupToken.count({ where: { userId: TARGET, consumedAt: null } })).toBe(0);
   });
 });

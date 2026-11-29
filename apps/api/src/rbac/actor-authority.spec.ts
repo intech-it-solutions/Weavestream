@@ -84,7 +84,7 @@ describe('assertMayGrantOperatorAuthority', () => {
       assertMayGrantOperatorAuthority(
         OPERATOR,
         { platformCapabilities: ['TAG_MANAGE', 'AUDIT_READ'] },
-        { globalAccess: 'NONE', platformCapabilities: ['TAG_MANAGE'] },
+        { role: 'OPERATOR', globalAccess: 'NONE', platformCapabilities: ['TAG_MANAGE'] },
       ),
     ).not.toThrow();
   });
@@ -102,9 +102,19 @@ describe('assertMayGrantOperatorAuthority', () => {
       assertMayGrantOperatorAuthority(
         OPERATOR,
         { globalAccess: 'FULL' },
-        { globalAccess: 'FULL', platformCapabilities: [] },
+        { role: 'OPERATOR', globalAccess: 'FULL', platformCapabilities: [] },
       ),
     ).not.toThrow();
+  });
+  it('ignores a leftover globalAccess on a target that is not an OPERATOR', () => {
+    // It has no effect there, so promoting the account would be the grant.
+    expect(() =>
+      assertMayGrantOperatorAuthority(
+        OPERATOR,
+        { globalAccess: 'FULL' },
+        { role: 'CONTRACTOR', globalAccess: 'FULL', platformCapabilities: [] },
+      ),
+    ).toThrow(/Cannot grant global access/);
   });
   it('treats an actor with no globalAccess as NONE', () => {
     const contractorLike = { role: 'OPERATOR' as const, globalAccess: null, platformCapabilities: [] };
@@ -120,14 +130,14 @@ describe('assertMayGrantOperatorAuthority', () => {
       assertMayGrantOperatorAuthority(
         noneActor,
         { globalAccess: 'READONLY' },
-        { globalAccess: 'FULL', platformCapabilities: [] },
+        { role: 'OPERATOR', globalAccess: 'FULL', platformCapabilities: [] },
       ),
     ).toThrow(ForbiddenException);
     expect(() =>
       assertMayGrantOperatorAuthority(
         noneActor,
         { globalAccess: 'NONE' },
-        { globalAccess: 'FULL', platformCapabilities: [] },
+        { role: 'OPERATOR', globalAccess: 'FULL', platformCapabilities: [] },
       ),
     ).not.toThrow();
   });

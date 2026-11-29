@@ -57,7 +57,7 @@ function build(target: Record<string, unknown>, otherActiveSuperAdmins = 1) {
     apiKey: { updateMany: jest.Mock };
     mcpConnection: { findMany: jest.Mock; updateMany: jest.Mock };
     oAuthArtifact: { deleteMany: jest.Mock };
-    userSetupToken?: { updateMany: jest.Mock };
+    userSetupToken: { updateMany: jest.Mock };
     $queryRaw: jest.Mock;
     $transaction: jest.Mock;
   } = {
@@ -79,6 +79,7 @@ function build(target: Record<string, unknown>, otherActiveSuperAdmins = 1) {
       updateMany: jest.fn().mockResolvedValue({ count: 0 }),
     },
     oAuthArtifact: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
+    userSetupToken: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
     $queryRaw: jest.fn().mockResolvedValue([{ id: 'locked' }]),
     $transaction: jest.fn(async (fn: (tx: unknown) => unknown) => fn(prisma)),
   };
@@ -340,6 +341,29 @@ describe('raising an account voids the setup links someone else issued for it', 
     expect(userSetupToken.updateMany).toHaveBeenCalledTimes(1);
   });
 
+  it.each<[string, Record<string, unknown>]>([
+    ['CONTRACTOR', { role: 'CONTRACTOR' }],
+    ['OPERATOR with no access of its own', { role: 'OPERATOR', globalAccess: 'NONE' }],
+  ])('when a client user becomes a %s: the client limits no longer apply', async (_label, input) => {
+    const { svc, userSetupToken } = withTokens(userRow({ role: 'CLIENT_USER' }));
+    await svc.update(SUPER_ACTOR, 'target-1', input as never, META);
+    expect(userSetupToken.updateMany).toHaveBeenCalledTimes(1);
+    expect(userSetupToken.updateMany).toHaveBeenCalledWith({
+      where: {
+        userId: 'target-1',
+        consumedAt: null,
+        OR: [{ createdBy: null }, { createdBy: { not: SUPER_ACTOR.id } }],
+      },
+      data: { consumedAt: expect.any(Date) },
+    });
+  });
+
+  it('not when a client user keeps the role', async () => {
+    const { svc, userSetupToken } = withTokens(userRow({ role: 'CLIENT_USER' }));
+    await svc.update(SUPER_ACTOR, 'target-1', { role: 'CLIENT_USER', name: 'N' }, META);
+    expect(userSetupToken.updateMany).not.toHaveBeenCalled();
+  });
+
   it('not when authority is unchanged or lowered', async () => {
     const { svc, userSetupToken } = withTokens(
       userRow({ role: 'OPERATOR', globalAccess: 'FULL', platformCapabilities: ['AUDIT_READ'] }),
@@ -422,9 +446,9 @@ describe('H1: promoting a user to SUPER_ADMIN voids their open setup links', () 
   });
 
   it('leaves tokens alone on edits that are not a promotion', async () => {
-    const { svc, userSetupToken } = withTokens(userRow({ role: 'CLIENT_USER' }));
+    const { svc, userSetupToken } = withTokens(userRow({ role: 'CONTRACTOR' }));
     await svc.update(SUPER_ACTOR, 'target-1', { name: 'N' }, META);
-    await svc.update(SUPER_ACTOR, 'target-1', { role: 'CONTRACTOR' }, META);
+    await svc.update(SUPER_ACTOR, 'target-1', { role: 'CLIENT_USER' }, META);
     expect(userSetupToken.updateMany).not.toHaveBeenCalled();
   });
 });
@@ -436,7 +460,7 @@ describe('H1: re-issue and MFA reset judge the target under its row lock', () =>
 
     expect(prisma.$transaction).toHaveBeenCalledTimes(1);
     const lock = prisma.$queryRaw.mock.calls[0]![0] as { strings: string[] };
-    expect(lock.strings.join('?')).toMatch(/FROM users WHERE id = \?::uuid FOR UPDATE/);
+    expect(lock.strings.join('?')).toMatch(/FROM users WHERE id = \?::uuid FOR NO KEY UPDATE/);
     // The token is written through the transaction's client.
     expect(tokens.issue).toHaveBeenCalledWith('target-1', OPERATOR_ACTOR.id, prisma);
     const order = [
@@ -525,7 +549,7 @@ describe('H1: re-issue and MFA reset judge the target under its row lock', () =>
     const { svc, prisma } = build(userRow({ role: 'CLIENT_USER' }));
     await svc.resetMfa(OPERATOR_ACTOR, 'target-1', META);
     const lock = prisma.$queryRaw.mock.calls[0]![0] as { strings: string[] };
-    expect(lock.strings.join('?')).toMatch(/FROM users WHERE id = \?::uuid FOR UPDATE/);
+    expect(lock.strings.join('?')).toMatch(/FROM users WHERE id = \?::uuid FOR NO KEY UPDATE/);
     const order = [
       prisma.$transaction.mock.invocationCallOrder[0]!,
       prisma.$queryRaw.mock.invocationCallOrder[0]!,

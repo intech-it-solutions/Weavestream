@@ -129,7 +129,9 @@ describe('UsersService.create', () => {
         }),
       }),
     );
-    expect(tokens.issue).toHaveBeenCalledWith('u-1', ACTOR.id);
+    // Through the transaction's client, so the account and its link commit
+    // together and nothing can change the account in between.
+    expect(tokens.issue).toHaveBeenCalledWith('u-1', ACTOR.id, prisma);
     expect(result.setupUrl).toBe('https://weavestream/setup/tok');
     expect(result.membership).toBeNull();
     const actions = audit.log.mock.calls.map((c) => c[0].action);
@@ -286,10 +288,37 @@ describe('UsersService.create', () => {
       ),
     ).rejects.toThrow('db blew up');
 
-    // The invite token is issued only after the transaction resolves,
-    // so when the membership step throws we should never reach the
-    // setup-token issuance path.
+    // The invite is the transaction's last step, so when the membership
+    // step throws it is never reached.
     expect(tokens.issue).not.toHaveBeenCalled();
+  });
+
+  it('issues the invite inside the transaction: a failure there fails the create, with nothing audited', async () => {
+    const prisma = makePrisma();
+    const audit = makeAudit();
+    const tokens = makeSetupTokens();
+    prisma.user.findUnique.mockResolvedValue(null);
+    prisma.user.create.mockResolvedValue({ id: 'u-1', email: 'x@y', name: 'X', role: 'CLIENT_USER' });
+    let inside = false;
+    prisma.$transaction.mockImplementation(async (fn: (tx: unknown) => unknown) => {
+      inside = true;
+      try {
+        return await fn(prisma);
+      } finally {
+        inside = false;
+      }
+    });
+    let issuedInside: boolean | undefined;
+    tokens.issue.mockImplementation(async () => {
+      issuedInside = inside;
+      throw new Error('token write failed');
+    });
+    const svc = new UsersService(prisma as never, audit as never, makeCache() as never, tokens as never);
+    await expect(svc.create(ACTOR, { email: 'x@y', name: 'X', role: 'CLIENT_USER' }, META)).rejects.toThrow(
+      'token write failed',
+    );
+    expect(issuedInside).toBe(true);
+    expect(audit.log).not.toHaveBeenCalled();
   });
 });
 
@@ -431,7 +460,7 @@ describe('UsersService.update authority change revokes delegated access', () => 
   it('locks the user row, then reads it, inside the transaction', async () => {
     const { prisma } = await runUpdate({ globalAccess: 'FULL' }, { globalAccess: 'FULL' });
     const sql = prisma.$queryRaw.mock.calls[0][0] as { strings: string[]; values: unknown[] };
-    expect(sql.strings.join('?')).toMatch(/FROM users WHERE id = \?::uuid FOR UPDATE/);
+    expect(sql.strings.join('?')).toMatch(/FROM users WHERE id = \?::uuid FOR NO KEY UPDATE/);
     expect(sql.values).toEqual(['u-1']);
     // Lock, then read, then write — all after the transaction opened.
     const order = [

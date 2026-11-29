@@ -55,6 +55,12 @@ export async function revokeDelegatedAccessForUser(
  * (and is minted against the new authority). Without the pair, a key minted
  * mid-edit could carry the old authority's intent past a promotion.
  *
+ * `NO KEY UPDATE`, not `UPDATE`: it conflicts with itself and with the mint's
+ * `FOR SHARE`, which is all the pairing needs, but not with the `KEY SHARE` a
+ * foreign key takes. The holder writes rows that name the acting admin
+ * (`user_setup_tokens.created_by`), so two admins acting on each other would
+ * otherwise each wait for the row the other has locked.
+ *
  * Must run inside a transaction; the lock is held until it ends. Read the
  * user row after this call, not before — under READ COMMITTED the next
  * statement sees any edit that held the lock first.
@@ -64,7 +70,7 @@ export async function lockUserForAuthorityChange(
   userId: string,
 ): Promise<boolean> {
   const rows = await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`
-    SELECT id FROM users WHERE id = ${userId}::uuid FOR UPDATE
+    SELECT id FROM users WHERE id = ${userId}::uuid FOR NO KEY UPDATE
   `);
   return rows.length > 0;
 }

@@ -1090,7 +1090,7 @@ describe('AuthService.acceptInvite', () => {
     await svc.acceptInvite('tok', 'new-password', '1.2.3.4', 'jest');
 
     const sql = prisma.$queryRaw.mock.calls[0][0] as { strings: string[]; values: unknown[] };
-    expect(sql.strings.join('?')).toMatch(/FROM users WHERE id = \?::uuid FOR UPDATE/);
+    expect(sql.strings.join('?')).toMatch(/FROM users WHERE id = \?::uuid FOR NO KEY UPDATE/);
     expect(sql.values).toEqual(['u-1']);
     // Same order as re-issue and promotion (user row, then token row), so
     // the three cannot deadlock.

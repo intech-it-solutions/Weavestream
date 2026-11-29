@@ -125,9 +125,12 @@ export async function assertActorMayManageOwner(
 export function assertMayGrantOperatorAuthority(
   actor: ActorAuthority,
   requested: OperatorAuthority,
-  held?: { globalAccess: GlobalAccess | null; platformCapabilities: readonly PlatformCapability[] },
+  held?: TargetAuthority,
 ): void {
   if (actor.role === 'SUPER_ADMIN') return;
+  // A value left over on another role has no effect there, so keeping it on
+  // a promotion to OPERATOR is a grant.
+  const heldAccess = held?.role === 'OPERATOR' ? held.globalAccess : null;
 
   if (requested.platformCapabilities !== undefined) {
     const missing = capabilitiesBeyond(
@@ -143,7 +146,7 @@ export function assertMayGrantOperatorAuthority(
 
   if (
     requested.globalAccess !== undefined &&
-    requested.globalAccess !== (held?.globalAccess ?? undefined) &&
+    requested.globalAccess !== (heldAccess ?? undefined) &&
     globalAccessBeyond(actor, requested.globalAccess)
   ) {
     throw new ForbiddenException('Cannot grant global access above your own');
