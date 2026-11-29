@@ -1,3 +1,5 @@
+import { stripTrailingSlashes } from '@weavestream/shared';
+
 /**
  * Keeps a link token (a password share/request link, an account invite /
  * setup link) out of anything that records a request path (access log, error log, the problem body's `instance`, the
@@ -26,13 +28,17 @@ interface LinkRule {
 }
 
 // Case-insensitive (Express routes case-insensitively by default) and
-// tolerant of repeated slashes.
+// tolerant of repeated slashes. These run on the target of EVERY request,
+// before sign-in, so they must stay linear: the unanchored rules start at a
+// single `/` (the last of any run in front of the word). A leading `\/+`
+// would be retried from every slash of a long run, which is quadratic; only
+// the END of the match is used, so the shorter start changes nothing.
 const LINK_RULES: readonly LinkRule[] = [
   {
-    prefix: /\/+public\/+password-links(?=\/|$)/i,
+    prefix: /\/public\/+password-links(?=\/|$)/i,
     routes: new Set(['lookup', 'reveal', 'submit']),
   },
-  { prefix: /\/+auth\/+invite(?=\/|$)/i, routes: new Set() },
+  { prefix: /\/auth\/+invite(?=\/|$)/i, routes: new Set() },
   { prefix: /^\/+setup(?=\/|$)/i, routes: new Set() },
 ];
 
@@ -43,6 +49,13 @@ function decodeOnce(value: string): string {
     // Not valid percent-encoding: match against the raw text instead.
     return value;
   }
+}
+
+/** `s` without its leading and trailing slashes, by character scan (linear). */
+function trimSlashes(s: string): string {
+  let start = 0;
+  while (start < s.length && s.charCodeAt(start) === 0x2f) start += 1;
+  return stripTrailingSlashes(s.slice(start));
 }
 
 function locate(
@@ -70,7 +83,7 @@ export function redactPublicLinkPath<T extends string | undefined>(target: T): T
 
   const head = candidate.slice(0, match.index + match[0].length);
   const rest = candidate.slice(match.index + match[0].length);
-  const route = rest.replace(/^\/+|\/+$/g, '');
+  const route = trimSlashes(rest);
   if (route === '') return head as T;
   if (rule.routes.has(route.toLowerCase())) return `${head}/${route}` as T;
   return `${head}/${PUBLIC_LINK_PATH_PLACEHOLDER}` as T;

@@ -43,21 +43,38 @@ const STATUS_TITLES: Record<number, string> = {
   500: 'Internal Server Error',
 };
 
+const TOKEN_PATH_HINT = /password-links|auth\/+invite|\/setup/i;
+
 /**
  * Redacts every token-bearing path occurrence (`/public/password-links/<x>`,
  * `/auth/invite/<x>`, `/setup/<x>`) inside free text. The redactor works on one path, so it is applied to each
  * whitespace-delimited word that contains the prefix.
  */
 function redactText<T extends string | undefined>(text: T): T {
-  if (typeof text !== 'string' || !/password-links|auth\/+invite|\/setup/i.test(text)) {
+  if (typeof text !== 'string' || !TOKEN_PATH_HINT.test(text)) {
     return text;
   }
-  return text.replace(/\S*(?:password-links|auth\/+invite|\/setup)\S*/gi, (word) => {
-    // Keep surrounding punctuation (quotes, brackets) out of the path.
-    const m = /^([^/%]*?)((?:\/|%2f).*?)([)\]}"'.,;:]*)$/i.exec(word);
-    if (!m) return redactPublicLinkPath(word);
-    return `${m[1] ?? ''}${redactPublicLinkPath(m[2] ?? '')}${m[3] ?? ''}`;
-  }) as T;
+  return text.replace(/\S+/g, (word) => (TOKEN_PATH_HINT.test(word) ? redactWord(word) : word)) as T;
+}
+
+const TRAILING_PUNCTUATION = new Set(`)]}"'.,;:`);
+
+/**
+ * One whitespace-free word holding a token path. Keeps surrounding
+ * punctuation (quotes, brackets) out of the path: the path runs from the
+ * first `/` (or `%2f`) to the last character that is not punctuation.
+ * Character scans, not a lazy regex, so the cost stays linear.
+ */
+function redactWord(word: string): string {
+  const start = word.search(/[/%]/);
+  if (start < 0) return redactPublicLinkPath(word);
+  const separator = word[start] === '/' ? 1 : 3;
+  if (separator === 3 && word.slice(start, start + 3).toLowerCase() !== '%2f') {
+    return redactPublicLinkPath(word);
+  }
+  let end = word.length;
+  while (end > start + separator && TRAILING_PUNCTUATION.has(word[end - 1]!)) end -= 1;
+  return `${word.slice(0, start)}${redactPublicLinkPath(word.slice(start, end))}${word.slice(end)}`;
 }
 
 /** String members (`title`, `message`, ...) of the extension payload, redacted. */

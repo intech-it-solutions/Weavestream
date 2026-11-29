@@ -177,3 +177,51 @@ describe('ProblemExceptionFilter: tokens in free-text members (detail, title, me
     expect(body.detail).toBe('Cannot GET /api/v1/companies/abc');
   });
 });
+
+describe('ProblemExceptionFilter: redaction cost and punctuation', () => {
+  const BOUND_MS = 500;
+  const fill = (unit: string) => unit.repeat(Math.ceil((64 * 1024) / unit.length));
+
+  function detailFor(message: string): unknown {
+    let body: Record<string, unknown> | undefined;
+    const res = {
+      status: jest.fn(),
+      setHeader: jest.fn(),
+      json: (payload: Record<string, unknown>) => {
+        body = payload;
+      },
+    };
+    const req = { originalUrl: '/x', method: 'GET', id: 'req-4' };
+    const host = { switchToHttp: () => ({ getResponse: () => res, getRequest: () => req }) } as never;
+    const logger = { error: jest.fn(), warn: jest.fn() } as never;
+    new ProblemExceptionFilter(logger).catch(new NotFoundException(message), host);
+    return body?.['detail'];
+  }
+
+  it.each<[string, string]>([
+    ['one long word without a link, next to one with a link', `${fill('a')} /setup/T`],
+    ['a run of punctuation before a last character', `/setup/${fill('.')}x`],
+    ['mixed punctuation', `/auth/invite/${fill(`)]}"'.,;:`)}x`],
+    ['slashes', `/setup${fill('/')}x`],
+    ['/auth// repeats', `${fill('/auth//')} /setup`],
+    ['/public// repeats', `password-links${fill('/public//')}`],
+    ['percent signs', `/setup ${fill('%2')}password-links`],
+  ])('handles 64 KB of %s in linear time', (_name, message) => {
+    const started = performance.now();
+    detailFor(message);
+    expect(performance.now() - started).toBeLessThan(BOUND_MS);
+  });
+
+  it.each<[string, string]>([
+    ['see "/setup/T".', 'see "/setup/[redacted]".'],
+    ['(/auth/invite/T);', '(/auth/invite/[redacted]);'],
+    ['at:/public/password-links/reveal/,', 'at:/public/password-links/reveal,'],
+    ['x%2Fauth/invite/T', 'x/auth/invite/[redacted]'],
+    ['100%/auth/invite/T', '100%/auth/invite/[redacted]'],
+    ['no-slash password-links here', 'no-slash password-links here'],
+    ['/...setup /setup...', '/...setup /setup...'],
+    ['/x/setup/T', '/x/setup/T'],
+  ])('%s -> %s', (message, expected) => {
+    expect(detailFor(message)).toBe(expected);
+  });
+});
