@@ -40,6 +40,7 @@ import { RelationsService } from '../relations/relations.service.js';
 import { scopedCompanyLookupWhere } from '../ai-tools/entity-scope.js';
 import { diffRemovedUploadIds, extractEmbeddedUploadIds } from './article-uploads.js';
 import { sanitizeArticleHtml, type ArticleHtmlSanitizeResult } from './article-html.sanitizer.js';
+import { clientOnly, isClientReader } from '../client-visibility/client-visibility.js';
 import type { AuthedUser } from '../common/current-user.decorator.js';
 import { INTEGRATION_WRITE_ACTOR } from '../common/integration-write-actor.js';
 import { hasEligibleNativeBinding } from '../integrations/reconstruction/native-binding-ownership.js';
@@ -340,7 +341,7 @@ export class ArticlesService {
     if (options.folderId === 'root') where.folderId = null;
     else if (options.folderId) where.folderId = options.folderId;
     if (options.q) where.title = { contains: options.q, mode: 'insensitive' };
-    if (actor.role === 'CLIENT_USER') where.visibleToClients = true;
+    Object.assign(where, clientOnly(actor.role));
 
     const rows = await this.prisma.article.findMany({
       where,
@@ -400,18 +401,17 @@ export class ArticlesService {
     companyId: string,
     id: string,
   ): Promise<SerializedArticle> {
-    const row = await this.prisma.article.findFirst({ where: { id, companyId } });
+    const row = await this.prisma.article.findFirst({
+      where: { id, companyId, ...clientOnly(actor.role) },
+    });
     if (!row) throw new NotFoundException();
-    if (actor.role === 'CLIENT_USER' && !row.visibleToClients) {
-      throw new NotFoundException();
-    }
     const out = this.serialize(row, actor.role);
     out.isStarred = await this.stars.isStarred(actor.id, 'article', id);
     Object.assign(out, await this.resolveDraftState(companyId, id));
     await this.hydrateActors([out]);
     // M4: where a record came from (integration ids and names) is staff
     // information; a client reader gets the key with an empty list.
-    if (actor.role !== 'CLIENT_USER') {
+    if (!isClientReader(actor.role)) {
       out.provenance = await readTargetProvenance(this.prisma, {
         companyId,
         targetKind: 'article',
@@ -427,17 +427,14 @@ export class ArticlesService {
     slug: string,
   ): Promise<SerializedArticle> {
     const row = await this.prisma.article.findFirst({
-      where: { companyId, slug, archivedAt: null },
+      where: { companyId, slug, archivedAt: null, ...clientOnly(actor.role) },
     });
     if (!row) throw new NotFoundException();
-    if (actor.role === 'CLIENT_USER' && !row.visibleToClients) {
-      throw new NotFoundException();
-    }
     const out = this.serialize(row, actor.role);
     out.isStarred = await this.stars.isStarred(actor.id, 'article', row.id);
     Object.assign(out, await this.resolveDraftState(companyId, row.id));
     await this.hydrateActors([out]);
-    if (actor.role !== 'CLIENT_USER') {
+    if (!isClientReader(actor.role)) {
       out.provenance = await readTargetProvenance(this.prisma, {
         companyId,
         targetKind: 'article',
@@ -1847,13 +1844,10 @@ export class ArticlesService {
     id: string,
   ): Promise<ArticleVersionSummary[]> {
     const article = await this.prisma.article.findFirst({
-      where: { id, companyId },
-      select: { id: true, visibleToClients: true },
+      where: { id, companyId, ...clientOnly(actor.role) },
+      select: { id: true },
     });
     if (!article) throw new NotFoundException();
-    if (actor.role === 'CLIENT_USER' && !article.visibleToClients) {
-      throw new NotFoundException();
-    }
 
     // A client may reach this point for a currently-visible article whose
     // history still contains versions that were internal/private when
@@ -1867,13 +1861,13 @@ export class ArticlesService {
         articleId: id,
         companyId,
         isDraft: false,
-        ...(actor.role === 'CLIENT_USER' ? { visibleToClients: true } : {}),
+        ...(isClientReader(actor.role) ? { visibleToClients: true } : {}),
       },
       orderBy: { version: 'desc' },
     });
     if (rows.length === 0) return [];
 
-    const hideAuthor = actor.role === 'CLIENT_USER';
+    const hideAuthor = isClientReader(actor.role);
     const userIds = Array.from(new Set(rows.map((r) => r.changedBy)));
     const users = hideAuthor
       ? []
@@ -1900,13 +1894,10 @@ export class ArticlesService {
     version: number,
   ): Promise<ArticleVersionDetail> {
     const article = await this.prisma.article.findFirst({
-      where: { id, companyId },
-      select: { id: true, visibleToClients: true },
+      where: { id, companyId, ...clientOnly(actor.role) },
+      select: { id: true },
     });
     if (!article) throw new NotFoundException();
-    if (actor.role === 'CLIENT_USER' && !article.visibleToClients) {
-      throw new NotFoundException();
-    }
 
     // Authorize against the requested version's own visibility snapshot,
     // not the article's current flag: a now-visible article can have
@@ -1920,12 +1911,12 @@ export class ArticlesService {
         companyId,
         version,
         isDraft: false,
-        ...(actor.role === 'CLIENT_USER' ? { visibleToClients: true } : {}),
+        ...(isClientReader(actor.role) ? { visibleToClients: true } : {}),
       },
     });
     if (!row) throw new NotFoundException();
 
-    const hideAuthor = actor.role === 'CLIENT_USER';
+    const hideAuthor = isClientReader(actor.role);
     const user = hideAuthor
       ? null
       : await this.prisma.user.findUnique({
@@ -2281,7 +2272,7 @@ export class ArticlesService {
     companyId: string,
     items: SerializedArticleSummary[],
   ): Promise<void> {
-    if (actor.role === 'CLIENT_USER' || items.length === 0) return;
+    if (isClientReader(actor.role) || items.length === 0) return;
     const drafts = await this.prisma.articleVersion.findMany({
       where: {
         companyId,
@@ -2542,7 +2533,7 @@ export class ArticlesService {
     row: ArticleSummaryRow,
     role: UserRole,
   ): SerializedArticleSummary {
-    const staff = role !== 'CLIENT_USER';
+    const staff = !isClientReader(role);
     return {
       id: row.id,
       companyId: row.companyId,
@@ -2573,7 +2564,7 @@ export class ArticlesService {
     // the list/get filters catch that before we get here. M4: the staff
     // ids are scrubbed for client users, and `hydrateActors` skips a
     // null id, so no name is resolved either.
-    const staff = role !== 'CLIENT_USER';
+    const staff = !isClientReader(role);
     return {
       id: row.id,
       companyId: row.companyId,

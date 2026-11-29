@@ -143,16 +143,19 @@ describe('GetCompanySummaryAiTool', () => {
     const { tool, ctx, prisma } = makeTool({ role: 'CLIENT_USER' });
     const out = await tool.execute(ctx, {}, 'c-1');
     expect(out.href).toBe('/portal/acme');
-    expect(prisma.article.count).toHaveBeenCalledWith({
-      where: { companyId: 'c-1', archivedAt: null, visibleToClients: true },
-    });
-    expect(prisma.monitoredDomain.count).toHaveBeenCalledWith({
-      where: { companyId: 'c-1', archivedAt: null, visibleToClients: true },
-    });
-    // Client password counts are governed by visibleToClients.
-    expect(prisma.password.count).toHaveBeenCalledWith({
-      where: { companyId: 'c-1', archivedAt: null, visibleToClients: true },
-    });
+    const where = {
+      companyId: 'c-1',
+      visibleToClients: true,
+      archivedAt: null,
+      company: { portalEnabled: true, archivedAt: null },
+    };
+    for (const m of ['asset', 'article', 'monitoredDomain', 'password'] as const) {
+      expect(prisma[m].count).toHaveBeenCalledWith({ where });
+    }
+    // Counts that cannot follow the rule are omitted, not guessed.
+    expect(prisma.upload.count).not.toHaveBeenCalled();
+    expect(prisma.auditLog.count).not.toHaveBeenCalled();
+    expect(out).not.toHaveProperty('uploads');
   });
 
   it('refuses when the turn has no company or the company is archived/gone', async () => {

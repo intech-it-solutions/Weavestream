@@ -1,0 +1,151 @@
+import { NotFoundException } from '@nestjs/common';
+import { ArticlesService } from '../articles/articles.service.js';
+import { DomainsService } from '../domains/domains.service.js';
+import { FoldersService } from '../folders/folders.service.js';
+import {
+  canReadPassword,
+  FULL_PASSWORD_ACCESS,
+  passwordReadWhereFor,
+} from '../passwords/password-access-policy.js';
+import { PasswordsService } from '../passwords/passwords.service.js';
+
+/**
+ * Articles, folders, passwords and domains: every read a client user can reach
+ * carries the one rule (own flag, not archived, portal on). Staff reads do not.
+ */
+
+const CO = '00000000-0000-4000-8000-0000000000c1';
+const ID = '00000000-0000-4000-8000-0000000000a1';
+const client = { id: 'client-1', role: 'CLIENT_USER', passwordAccess: FULL_PASSWORD_ACCESS } as never;
+const unknown = { id: 'x-1', role: 'SOMETHING_NEW', passwordAccess: FULL_PASSWORD_ACCESS } as never;
+const staff = { id: 'staff-1', role: 'OPERATOR', passwordAccess: FULL_PASSWORD_ACCESS } as never;
+const RULE = {
+  visibleToClients: true,
+  archivedAt: null,
+  company: { portalEnabled: true, archivedAt: null },
+};
+
+type Args = { where: Record<string, unknown> };
+
+/** A model whose reads find nothing and whose `where` is kept. */
+function model() {
+  return {
+    findFirst: jest.fn(async (_: Args) => null as unknown),
+    findMany: jest.fn(async (_: Args) => [] as unknown[]),
+    groupBy: jest.fn(async (_: Args) => [] as unknown[]),
+  };
+}
+
+function build() {
+  const prisma = {
+    article: model(), articleVersion: model(), folder: model(), password: model(), passwordFolder: model(),
+    passwordVersion: model(), monitoredDomain: model(), domainCheck: model(),
+    user: { findMany: jest.fn(async () => []) },
+    $queryRaw: jest.fn(async (_: { sql: string }) => [] as unknown[]),
+  };
+  const none = {} as never;
+  return {
+    prisma,
+    articles: new ArticlesService(prisma as never, none, none, none, none, none, none),
+    folders: new FoldersService(prisma as never, none),
+    passwords: new PasswordsService(prisma as never, none, none, none, none, none),
+    domains: new DomainsService(prisma as never, none),
+  };
+}
+
+describe.each([['a client user', client], ['a role the code does not know', unknown]])('%s', (_n, actor) => {
+  it('lists only shown articles, whatever includeArchived says', async () => {
+    const { articles, prisma } = build();
+    await articles.list(actor, CO, { includeArchived: true });
+    expect(prisma.article.findMany.mock.calls[0]![0].where).toEqual({ companyId: CO, ...RULE });
+  });
+
+  it.each([
+    ['getById', (s: ArticlesService) => s.getById(actor, CO, ID)],
+    ['getBySlug', (s: ArticlesService) => s.getBySlug(actor, CO, 'how-to')],
+    ['listVersions', (s: ArticlesService) => s.listVersions(actor, CO, ID)],
+    ['getVersion', (s: ArticlesService) => s.getVersion(actor, CO, ID, 1)],
+  ])('article %s carries the rule in the query', async (_m, call) => {
+    const { articles, prisma } = build();
+    await expect(call(articles)).rejects.toBeInstanceOf(NotFoundException);
+    expect(prisma.article.findFirst.mock.calls[0]![0].where).toMatchObject({ companyId: CO, ...RULE });
+  });
+
+  it('folder tree counts and prunes by the rule', async () => {
+    const { folders, prisma } = build();
+    await folders.tree(actor, CO);
+    expect(prisma.article.groupBy.mock.calls[0]![0].where).toMatchObject({ companyId: CO, ...RULE });
+    expect(prisma.$queryRaw.mock.calls[0]![0].sql).toContain('portal_co.portal_enabled = TRUE');
+    expect(prisma.folder.findMany.mock.calls[0]![0].where).toMatchObject({ id: { in: [] } });
+  });
+
+  it('password list, detail and folders carry the rule', async () => {
+    const { passwords, prisma } = build();
+    await passwords.list(actor, CO, { archived: true } as never);
+    expect(prisma.password.findMany.mock.calls[0]![0].where).toEqual({ companyId: CO, AND: [RULE] });
+    await expect(passwords.getDetail(actor, CO, ID)).rejects.toBeInstanceOf(NotFoundException);
+    expect(prisma.password.findFirst.mock.calls[0]![0].where).toEqual({ id: ID, companyId: CO, ...RULE });
+    await passwords.listFolders(actor, CO);
+    expect(prisma.password.groupBy.mock.calls[0]![0].where).toMatchObject({ companyId: CO, ...RULE });
+  });
+
+  it('a credential list for one asset needs that asset to be shown', async () => {
+    const { passwords, prisma } = build();
+    await passwords.list(actor, CO, { assetId: ID } as never);
+    expect(prisma.password.findMany.mock.calls[0]![0].where).toEqual({
+      companyId: CO, archivedAt: null, assetId: ID, AND: [{ asset: RULE }, RULE],
+    });
+  });
+
+  it('a password does not name the asset it belongs to', async () => {
+    const { passwords, prisma } = build();
+    prisma.password.findMany.mockResolvedValue([{ id: ID, assetId: 'a-1', restrictedToUserIds: ['u'] }]);
+    const [item] = await passwords.list(actor, CO);
+    expect(item).toMatchObject({ assetId: null, restrictedToUserIds: [], createdBy: null });
+  });
+
+  it('domain list and detail carry the rule', async () => {
+    const { domains, prisma } = build();
+    await domains.list(actor, CO, { includeArchived: true });
+    expect(prisma.monitoredDomain.findMany.mock.calls[0]![0].where).toEqual({ companyId: CO, ...RULE });
+    await expect(domains.getById(actor, CO, ID)).rejects.toBeInstanceOf(NotFoundException);
+    expect(prisma.monitoredDomain.findFirst.mock.calls[0]![0].where).toEqual({ id: ID, companyId: CO, ...RULE });
+  });
+
+  it('domain checks carry the verdicts but not the diagnostics', async () => {
+    const { domains, prisma } = build();
+    prisma.monitoredDomain.findFirst.mockResolvedValue({ id: ID, visibleToClients: true });
+    prisma.domainCheck.findMany.mockResolvedValue([
+      { id: 'k', dnsStatus: 'OK', details: { dns: { resolver: '10.0.0.1' } }, error: 'ECONNREFUSED 10.0.0.1' },
+    ]);
+    const [check] = await domains.listChecks(actor, CO, ID);
+    expect(check).toMatchObject({ dnsStatus: 'OK', details: {}, error: null });
+  });
+
+  it('password policy: an archived or hidden row is never readable', () => {
+    expect(passwordReadWhereFor(actor)).toEqual(RULE);
+    const row = { companyId: CO, visibleToClients: true, archivedAt: null, restrictedToUserIds: [] };
+    expect(canReadPassword(actor, row)).toBe(true);
+    expect(canReadPassword(actor, { ...row, archivedAt: new Date() })).toBe(false);
+    expect(canReadPassword(actor, { ...row, visibleToClients: false })).toBe(false);
+  });
+});
+
+describe('staff', () => {
+  it('queries carry no client rule', async () => {
+    const { articles, domains, passwords, prisma } = build();
+    await articles.list(staff, CO, { includeArchived: true });
+    expect(prisma.article.findMany.mock.calls[0]![0].where).toEqual({ companyId: CO });
+    await domains.list(staff, CO, { includeArchived: true });
+    expect(prisma.monitoredDomain.findMany.mock.calls[0]![0].where).toEqual({ companyId: CO });
+    await expect(passwords.getDetail(staff, CO, ID)).rejects.toBeInstanceOf(NotFoundException);
+    expect(prisma.password.findFirst.mock.calls[0]![0].where).toEqual({ id: ID, companyId: CO });
+  });
+
+  it('domain checks keep the diagnostics', async () => {
+    const { domains, prisma } = build();
+    prisma.monitoredDomain.findFirst.mockResolvedValue({ id: ID });
+    prisma.domainCheck.findMany.mockResolvedValue([{ id: 'k', details: { a: 1 }, error: 'boom' }]);
+    expect((await domains.listChecks(staff, CO, ID))[0]).toMatchObject({ details: { a: 1 }, error: 'boom' });
+  });
+});

@@ -13,6 +13,7 @@ import type {
 } from '@weavestream/shared';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { AuditLogService } from '../audit/audit.service.js';
+import { clientOnly, clientRecordSql, isClientReader } from '../client-visibility/client-visibility.js';
 import type { AuthedUser } from '../common/current-user.decorator.js';
 
 export interface AuditMeta {
@@ -51,7 +52,7 @@ export class FoldersService {
 
   /**
    * Folder ids a CLIENT_USER may know exist: folders holding at least one
-   * non-archived `visibleToClients` article, plus their ancestor chain
+   * article shown to clients (`clientRecordSql`), plus their ancestor chain
    * (so a visible leaf stays reachable in the tree). Everything else —
    * internal-only branches included — must stay invisible: folder *names*
    * and counts are themselves information (AGENTS.md §1), and before this
@@ -77,8 +78,7 @@ export class FoldersService {
             SELECT 1 FROM articles a
             WHERE a.company_id = ${companyId}::uuid
               AND a.folder_id = f.id
-              AND a.archived_at IS NULL
-              AND a.visible_to_clients = TRUE
+              AND ${clientRecordSql('a')}
           )
         UNION
         SELECT p.id, p.parent_id
@@ -96,7 +96,7 @@ export class FoldersService {
     // Client users get the pruned tree and visible-only counts; every
     // other role sees the exact pre-existing behaviour.
     const clientVisible =
-      actor.role === 'CLIENT_USER'
+      isClientReader(actor.role)
         ? await this.clientVisibleFolderIds(companyId)
         : null;
 
@@ -107,7 +107,7 @@ export class FoldersService {
       archivedAt: null,
       folderId: { not: null },
     };
-    if (clientVisible) countWhere.visibleToClients = true;
+    Object.assign(countWhere, clientOnly(actor.role));
 
     const [folders, counts] = await Promise.all([
       this.prisma.folder.findMany({
@@ -155,7 +155,7 @@ export class FoldersService {
     // exist). 404, not 403, keeps the endpoint oracle-free like the
     // articles reads; knowing the UUID is never authorization.
     const clientVisible =
-      actor.role === 'CLIENT_USER'
+      isClientReader(actor.role)
         ? await this.clientVisibleFolderIds(companyId)
         : null;
     const f = await this.prisma.folder.findFirst({

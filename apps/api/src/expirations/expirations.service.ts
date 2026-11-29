@@ -358,6 +358,7 @@ export class ExpirationsService {
         companyId: true,
         name: true,
         visibleToClients: true,
+        archivedAt: true,
         expiresAt: true,
         lastRotatedAt: true,
         rotationReminderDays: true,

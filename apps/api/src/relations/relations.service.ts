@@ -841,7 +841,7 @@ export class RelationsService implements RelationPort {
     if (passwordIds.length > 0) {
       const rows = await this.prisma.password.findMany({
         where: { companyId, id: { in: passwordIds } },
-        select: { id: true, companyId: true, visibleToClients: true, restrictedToUserIds: true },
+        select: { id: true, companyId: true, visibleToClients: true, archivedAt: true, restrictedToUserIds: true },
       });
       if (rows.some((row) => !canReadPassword(actor, row))) return null;
     }

@@ -5,6 +5,7 @@ import {
   type PasswordAccessScope,
   type UserRole,
 } from '@weavestream/shared';
+import { clientRecordWhere, isClientReader } from '../client-visibility/client-visibility.js';
 import { isActiveMembership, type MembershipSnapshot } from '../rbac/permission.service.js';
 
 export type { PasswordAccessScope } from '@weavestream/shared';
@@ -25,6 +26,7 @@ export type PasswordAccessActor = {
 export type PasswordAccessRow = {
   companyId: string;
   visibleToClients: boolean;
+  archivedAt: Date | null;
   restrictedToUserIds: string[];
 };
 
@@ -111,7 +113,7 @@ function companyRuleFor(scope: PasswordAccessScope): Prisma.PasswordWhereInput |
 export function passwordReadWhereFor(
   actor: PasswordAccessActor,
 ): Prisma.PasswordWhereInput {
-  if (actor.role === 'CLIENT_USER') return { visibleToClients: true };
+  if (isClientReader(actor.role)) return clientRecordWhere();
   if (actor.role === 'SUPER_ADMIN') return {};
   // An entry with its own list uses only that list. An entry without one
   // follows the membership override for its company, else the global policy.
@@ -131,7 +133,8 @@ export function canReadPassword(
   actor: PasswordAccessActor,
   row: PasswordAccessRow,
 ): boolean {
-  if (actor.role === 'CLIENT_USER') return row.visibleToClients;
+  // The portal switch is the permission check's: no row is read without it.
+  if (isClientReader(actor.role)) return row.visibleToClients && row.archivedAt === null;
   if (actor.role === 'SUPER_ADMIN') return true;
   if (row.restrictedToUserIds.length > 0) {
     return row.restrictedToUserIds.includes(actor.id);

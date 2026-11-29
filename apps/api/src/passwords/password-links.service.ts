@@ -31,6 +31,7 @@ import { SettingsService } from '../settings/settings.service.js';
 import { EmailService } from '../email/email.service.js';
 import { EmailNotConfiguredError } from '../email/email-settings.service.js';
 import type { AuthedUser } from '../common/current-user.decorator.js';
+import { isInternalRole } from '../rbac/internal-role.js';
 import { PermissionService } from '../rbac/permission.service.js';
 import { PasswordsService, type AuditMeta } from './passwords.service.js';
 import { PasswordSubmissionsService } from './password-submissions.service.js';
@@ -462,10 +463,15 @@ export class PasswordLinksService {
       globalAccess: AuthedUser['globalAccess'];
       platformCapabilities: AuthedUser['platformCapabilities'];
     };
-    password: { requireReasonToView: boolean; visibleToClients: boolean; restrictedToUserIds: string[] };
+    password: {
+      requireReasonToView: boolean;
+      visibleToClients: boolean;
+      archivedAt: Date | null;
+      restrictedToUserIds: string[];
+    };
   }): Promise<boolean> {
     const { creator, password } = link;
-    if (!creator.isActive || creator.role === 'CLIENT_USER') return false;
+    if (!creator.isActive || !isInternalRole(creator.role)) return false;
     // A reason given at creation satisfies the policy it was made under. Dead
     // only when the password requires one NOW and this link was made without.
     if (link.kind === 'SHARE' && password.requireReasonToView && !link.reasonGiven) return false;
@@ -491,6 +497,7 @@ export class PasswordLinksService {
       {
         companyId: link.companyId,
         visibleToClients: password.visibleToClients,
+        archivedAt: password.archivedAt,
         restrictedToUserIds: password.restrictedToUserIds,
       },
     );

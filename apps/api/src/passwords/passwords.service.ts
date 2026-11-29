@@ -30,6 +30,7 @@ import {
   SecretEncryptionService,
   passwordVaultAad,
 } from '../crypto/secret-encryption.service.js';
+import { clientOnly, clientRecordWhere, isClientReader } from '../client-visibility/client-visibility.js';
 import { isProgrammatic, type AuthedUser } from '../common/current-user.decorator.js';
 import { EnvService } from '../config/env.service.js';
 import { QueuesService } from '../queues/queues.service.js';
@@ -239,6 +240,7 @@ export class PasswordsService {
       searchOr.push({ expiresAt: { lte: new Date() } });
     }
     if (searchOr.length > 0) and.push({ OR: searchOr });
+    if (filters.assetId && isClientReader(actor.role)) and.push({ asset: clientRecordWhere() });
     const accessWhere = passwordReadWhereFor(actor);
     if (Object.keys(accessWhere).length > 0) and.push(accessWhere);
     if (and.length > 0) where.AND = and;
@@ -338,7 +340,7 @@ export class PasswordsService {
       orderBy: { version: 'desc' },
     });
     if (rows.length === 0) return [];
-    const isClient = actor.role === 'CLIENT_USER';
+    const isClient = isClientReader(actor.role);
     // A client reader gets no author name, so no lookup is made for one.
     const userIds = Array.from(new Set(rows.map((r) => r.changedBy)));
     const users = isClient
@@ -392,8 +394,13 @@ export class PasswordsService {
     // the create is refused (issue #110).
     if (
       restrictedToUserIds.length === 0 &&
-      actor.role !== 'CLIENT_USER' &&
-      !canReadPassword(actor, { companyId, visibleToClients: false, restrictedToUserIds: [] })
+      !isClientReader(actor.role) &&
+      !canReadPassword(actor, {
+        companyId,
+        visibleToClients: false,
+        archivedAt: null,
+        restrictedToUserIds: [],
+      })
     ) {
       throw new ForbiddenException('You do not have password access');
     }
@@ -1085,7 +1092,7 @@ export class PasswordsService {
     companyId: string,
     id: string,
   ): Promise<PasswordLinkTarget> {
-    if (actor.role === 'CLIENT_USER') throw new NotFoundException();
+    if (isClientReader(actor.role)) throw new NotFoundException();
     const row = await this.loadForRead(actor, companyId, id);
     return {
       id: row.id,
@@ -1391,7 +1398,7 @@ export class PasswordsService {
       where: { companyId, archivedAt: null },
       orderBy: [{ position: 'asc' }, { name: 'asc' }],
     });
-    if (actor.role !== 'CLIENT_USER') return rows.map(this.toFolder);
+    if (!isClientReader(actor.role)) return rows.map(this.toFolder);
 
     const holders = await this.prisma.password.groupBy({
       by: ['folderId'],
@@ -1597,7 +1604,9 @@ export class PasswordsService {
     companyId: string,
     id: string,
   ): Promise<Password> {
-    const row = await this.prisma.password.findFirst({ where: { id, companyId } });
+    const row = await this.prisma.password.findFirst({
+      where: { id, companyId, ...clientOnly(actor.role) },
+    });
     if (!row) throw new NotFoundException();
     if (!canReadPassword(actor, row)) throw this.passwordAccessDenied(actor);
     return row;
@@ -1639,35 +1648,39 @@ export class PasswordsService {
     updatedBy: string;
     createdAt: Date;
     updatedAt: Date;
-  }, actor?: AuthedUser): SerializedPasswordSummary => ({
-    id: row.id,
-    companyId: row.companyId,
-    folderId: row.folderId,
-    assetId: row.assetId,
-    name: row.name,
-    username: row.username,
-    url: row.url,
-    color: row.color,
-    tags: row.tags,
-    hasTotp: Boolean(row.totpSecretCiphertext),
-    passwordStrength: row.passwordStrength,
-    pwnedCount: row.pwnedCount,
-    lastRotatedAt: row.lastRotatedAt,
-    rotationReminderDays: row.rotationReminderDays,
-    expiresAt: row.expiresAt,
-    visibleToClients: row.visibleToClients,
-    requireReasonToView: row.requireReasonToView,
-    restrictedToUserIds:
-      actor?.role === 'CLIENT_USER' ? [] : row.restrictedToUserIds,
-    archivedAt: row.archivedAt,
-    createdBy: actor?.role === 'CLIENT_USER' ? null : row.createdBy,
-    updatedBy: actor?.role === 'CLIENT_USER' ? null : row.updatedBy,
-    createdAt: row.createdAt,
-    updatedAt: row.updatedAt,
-  });
+  }, actor: AuthedUser): SerializedPasswordSummary => {
+    const client = isClientReader(actor.role);
+    return {
+      id: row.id,
+      companyId: row.companyId,
+      folderId: row.folderId,
+      // An asset id says an asset exists; a client may not be shown it.
+      assetId: client ? null : row.assetId,
+      name: row.name,
+      username: row.username,
+      url: row.url,
+      color: row.color,
+      tags: row.tags,
+      hasTotp: Boolean(row.totpSecretCiphertext),
+      passwordStrength: row.passwordStrength,
+      pwnedCount: row.pwnedCount,
+      lastRotatedAt: row.lastRotatedAt,
+      rotationReminderDays: row.rotationReminderDays,
+      expiresAt: row.expiresAt,
+      visibleToClients: row.visibleToClients,
+      requireReasonToView: row.requireReasonToView,
+      restrictedToUserIds:
+        client ? [] : row.restrictedToUserIds,
+      archivedAt: row.archivedAt,
+      createdBy: client ? null : row.createdBy,
+      updatedBy: client ? null : row.updatedBy,
+      createdAt: row.createdAt,
+      updatedAt: row.updatedAt,
+    };
+  };
 
   private passwordAccessDenied(actor: AuthedUser) {
-    if (actor.role === 'CLIENT_USER') return new NotFoundException();
+    if (isClientReader(actor.role)) return new NotFoundException();
     return new ForbiddenException('you are not on this credential\'s allow-list');
   }
 

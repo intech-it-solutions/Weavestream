@@ -1033,7 +1033,7 @@ export class UploadsService {
     if (type === 'password' && upload.attachedToId && actor.role !== 'SUPER_ADMIN') {
       const row = await this.prisma.password.findFirst({
         where: { id: upload.attachedToId, companyId },
-        select: { id: true, companyId: true, visibleToClients: true, restrictedToUserIds: true },
+        select: { id: true, companyId: true, visibleToClients: true, archivedAt: true, restrictedToUserIds: true },
       });
       if (row && !canReadPassword(actor, row)) throw new NotFoundException();
     }
@@ -1593,6 +1593,7 @@ export class UploadsService {
                 id: true,
                 companyId: true,
                 visibleToClients: true,
+                archivedAt: true,
                 restrictedToUserIds: true,
               },
             })
@@ -1601,6 +1602,7 @@ export class UploadsService {
                 id: string;
                 companyId: string;
                 visibleToClients: boolean;
+                archivedAt: Date | null;
                 restrictedToUserIds: string[];
               }>,
             ),
@@ -1997,6 +1999,7 @@ export class UploadsService {
             id: true,
             companyId: true,
             visibleToClients: true,
+            archivedAt: true,
             restrictedToUserIds: true,
           },
         });
@@ -2203,6 +2206,7 @@ export class UploadsService {
             id: true,
             companyId: true,
             visibleToClients: true,
+            archivedAt: true,
             restrictedToUserIds: true,
           },
         });

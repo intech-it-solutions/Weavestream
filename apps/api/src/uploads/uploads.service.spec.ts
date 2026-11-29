@@ -33,6 +33,7 @@ function baseUpload(over: Partial<Upload> = {}): Upload {
     thumbnailKey: null,
     attachedToType: 'asset',
     attachedToId: 'a1',
+    visibleToClients: false,
     deletedAt: null,
     createdAt: new Date('2026-01-01T00:00:00Z'),
     ...over,
@@ -1016,7 +1017,7 @@ describe('UploadsService.assertReadable (CLIENT_USER gate)', () => {
         mimeType: 'image/png',
         filename: 'a.png',
       },
-      password: { id: 'pw-ok', visibleToClients: true, restrictedToUserIds: [] },
+      password: { id: 'pw-ok', visibleToClients: true, archivedAt: null, restrictedToUserIds: [] },
     });
     const result = await service.openImageStream(
       'c1',
@@ -1400,7 +1401,7 @@ describe('UploadsService.paginatedList CLIENT_USER filter', () => {
     const passwordFindMany = jest.fn().mockImplementation(async (args: { where: { id?: { in?: string[] } } }) => {
       const ids = new Set(args.where.id?.in ?? []);
       return [
-        { id: 'pw-ok', visibleToClients: true, restrictedToUserIds: [] },
+        { id: 'pw-ok', visibleToClients: true, archivedAt: null, restrictedToUserIds: [] },
         { id: 'pw-hidden', visibleToClients: false, restrictedToUserIds: [] },
         // Internal credential restricted to a specific operator ('other-op').
         // Governs the allow-list enforcement on the list/photos path.

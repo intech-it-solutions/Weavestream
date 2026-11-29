@@ -190,6 +190,7 @@ export class ExpirationDismissalsService {
         select: {
           companyId: true,
           visibleToClients: true,
+          archivedAt: true,
           restrictedToUserIds: true,
           expiresAt: true,
           lastRotatedAt: true,

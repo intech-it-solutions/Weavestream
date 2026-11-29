@@ -34,10 +34,10 @@ function scope(
   return { byDefault, allowCompanyIds, denyCompanyIds };
 }
 
-const OPEN_X = { companyId: CO_X, visibleToClients: false, restrictedToUserIds: [] as string[] };
-const OPEN_Y = { companyId: CO_Y, visibleToClients: false, restrictedToUserIds: [] as string[] };
-const MINE_X = { companyId: CO_X, visibleToClients: false, restrictedToUserIds: [ME] };
-const THEIRS_X = { companyId: CO_X, visibleToClients: false, restrictedToUserIds: [OTHER] };
+const OPEN_X = { companyId: CO_X, visibleToClients: false, archivedAt: null as Date | null, restrictedToUserIds: [] as string[] };
+const OPEN_Y = { companyId: CO_Y, visibleToClients: false, archivedAt: null as Date | null, restrictedToUserIds: [] as string[] };
+const MINE_X = { companyId: CO_X, visibleToClients: false, archivedAt: null as Date | null, restrictedToUserIds: [ME] };
+const THEIRS_X = { companyId: CO_X, visibleToClients: false, archivedAt: null as Date | null, restrictedToUserIds: [OTHER] };
 
 describe('passesGlobalPasswordPolicy', () => {
   it.each<[UserRole, 'all_users' | 'selected_users', string[], boolean]>([
@@ -124,7 +124,7 @@ describe('canReadPassword', () => {
     expect(canReadPassword(actor(role, s), row)).toBe(expected);
   });
 
-  it('governs client users by visibleToClients only', () => {
+  it('governs client users by the flag and the archive state only', () => {
     const client = actor('CLIENT_USER', scope(false, [], [CO_X]));
     expect(
       canReadPassword(client, { ...OPEN_X, visibleToClients: true, restrictedToUserIds: [OTHER] }),
@@ -167,10 +167,12 @@ describe('passwordReadWhereFor', () => {
     });
   });
 
-  it('is unfiltered for super admins and visibleToClients for clients', () => {
+  it('is unfiltered for super admins and the shared client rule for clients', () => {
     expect(passwordReadWhereFor(actor('SUPER_ADMIN', NO_PASSWORD_ACCESS))).toEqual({});
     expect(passwordReadWhereFor(actor('CLIENT_USER', NO_PASSWORD_ACCESS))).toEqual({
       visibleToClients: true,
+      archivedAt: null,
+      company: { portalEnabled: true, archivedAt: null },
     });
   });
 });

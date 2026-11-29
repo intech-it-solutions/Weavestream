@@ -2,6 +2,7 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import type { GetCompanySummaryToolOutput } from '@weavestream/shared';
 import { PermissionService } from '../../rbac/permission.service.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
+import { clientOnly, isClientReader } from '../../client-visibility/client-visibility.js';
 import { passwordReadWhereFor } from '../../passwords/password-access-policy.js';
 import { companyHrefFor } from '../../search/entity-href.js';
 import { AI_TOOL_SPECS } from '../tool-specs.js';
@@ -46,15 +47,17 @@ export class GetCompanySummaryAiTool implements AiReadTool {
     });
     if (!company) throw new NotFoundException();
 
-    const isClient = ctx.actor.role === 'CLIENT_USER';
-    const clientVisible = isClient ? { visibleToClients: true } : {};
+    const isClient = isClientReader(ctx.actor.role);
+    const clientVisible = clientOnly(ctx.actor.role);
 
     const allowed = async (action: Action): Promise<boolean> =>
       (await this.permissions.can(ctx.actor, action, { companyId })).allowed;
 
     const [assets, articles, domains, passwords, uploads, audit] = await Promise.all([
       (await allowed('asset.read'))
-        ? this.prisma.asset.count({ where: { companyId, archivedAt: null } })
+        ? this.prisma.asset.count({
+            where: { companyId, archivedAt: null, ...clientVisible },
+          })
         : null,
       (await allowed('article.read'))
         ? this.prisma.article.count({
@@ -75,10 +78,10 @@ export class GetCompanySummaryAiTool implements AiReadTool {
             },
           })
         : null,
-      (await allowed('upload.read'))
+      !isClient && (await allowed('upload.read'))
         ? this.prisma.upload.count({ where: { companyId, deletedAt: null } })
         : null,
-      (await allowed('audit.read'))
+      !isClient && (await allowed('audit.read'))
         ? this.prisma.auditLog.count({
             where: {
               companyId,

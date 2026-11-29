@@ -20,6 +20,7 @@ import {
 import { PrismaService } from '../prisma/prisma.service.js';
 import { AuditLogService } from '../audit/audit.service.js';
 import { AUDIT_ACTIONS } from '../audit/audit-actions.js';
+import { clientOnly, isClientReader } from '../client-visibility/client-visibility.js';
 import type { AuthedUser } from '../common/current-user.decorator.js';
 import type {
   DomainCheckResult,
@@ -157,7 +158,7 @@ export class DomainsService {
     if (!options.includeArchived) where.archivedAt = null;
     if (options.status) where.latestStatus = options.status;
     if (options.q) where.hostname = { contains: options.q, mode: 'insensitive' };
-    if (actor.role === 'CLIENT_USER') where.visibleToClients = true;
+    Object.assign(where, clientOnly(actor.role));
 
     const rows = await this.prisma.monitoredDomain.findMany({
       where,
@@ -179,22 +180,19 @@ export class DomainsService {
     id: string,
   ): Promise<SerializedMonitoredDomain> {
     const row = await this.prisma.monitoredDomain.findFirst({
-      where: { id, companyId },
+      where: { id, companyId, ...clientOnly(actor.role) },
       include: { workspaceIntegration: { select: { name: true } }, microsoftIntegration: { select: { name: true } } },
     });
     if (!row) throw new NotFoundException();
-    if (actor.role === 'CLIENT_USER' && !row.visibleToClients) {
-      throw new NotFoundException();
-    }
     // Workspace facts follow the registrar rule (visible with the row); the
     // integration's name is MSP configuration, so client users never get it.
     const { workspaceIntegration, microsoftIntegration, ...domain } = row;
     return {
       ...this.serialize(domain, actor.role),
       workspaceIntegrationName:
-        actor.role === 'CLIENT_USER' ? null : (workspaceIntegration?.name ?? null),
+        isClientReader(actor.role) ? null : (workspaceIntegration?.name ?? null),
       microsoftIntegrationName:
-        actor.role === 'CLIENT_USER' ? null : (microsoftIntegration?.name ?? null),
+        isClientReader(actor.role) ? null : (microsoftIntegration?.name ?? null),
     };
   }
 
@@ -212,7 +210,7 @@ export class DomainsService {
       orderBy: { checkedAt: 'desc' },
       take: safe,
     });
-    return rows.map((r) => this.serializeCheck(r));
+    return rows.map((r) => this.serializeCheck(r, !isClientReader(actor.role)));
   }
 
   /**
@@ -654,7 +652,7 @@ export class DomainsService {
     const _dns: SubCheckResult<DnsSubResult> = result.dns;
     void _dns;
 
-    return this.serializeCheck(stored);
+    return this.serializeCheck(stored, true);
   }
 
   // ------------------------------------------------------------------
@@ -691,7 +689,7 @@ export class DomainsService {
   private serialize(row: MonitoredDomain, role?: UserRole): SerializedMonitoredDomain {
     // Integration ids and the creator's id are staff-only: a client reader
     // gets null, keys kept.
-    const staff = role !== 'CLIENT_USER';
+    const staff = role === undefined || !isClientReader(role);
     return {
       id: row.id,
       companyId: row.companyId,
@@ -735,7 +733,7 @@ export class DomainsService {
     };
   }
 
-  private serializeCheck(row: DomainCheckRow): SerializedDomainCheck {
+  private serializeCheck(row: DomainCheckRow, staff: boolean): SerializedDomainCheck {
     return {
       id: row.id,
       monitoredDomainId: row.monitoredDomainId,
@@ -746,8 +744,9 @@ export class DomainsService {
       tlsStatus: row.tlsStatus,
       whoisExpiresAt: row.whoisExpiresAt,
       tlsExpiresAt: row.tlsExpiresAt,
-      details: (row.details ?? {}) as DomainCheckDetails,
-      error: row.error,
+      // Raw diagnostics can name internal hosts: a client reader gets the verdicts.
+      details: (staff ? (row.details ?? {}) : {}) as DomainCheckDetails,
+      error: staff ? row.error : null,
       score: row.score,
       schemaVersion: row.schemaVersion,
     };

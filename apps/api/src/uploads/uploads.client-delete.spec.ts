@@ -33,6 +33,7 @@ function upload(over: Partial<Upload> & { id: string }): Upload {
     thumbnailKey: null,
     attachedToType: 'article',
     attachedToId: 'parent-1',
+    visibleToClients: false,
     deletedAt: null,
     createdAt: new Date('2026-01-01T00:00:00Z'),
     ...over,
