@@ -9,6 +9,7 @@ import { getAssetCountsByLayout } from '../../../lib/server-api/assets';
 import { listSubnets } from '../../../lib/server-api/ipam';
 import { listPasswords } from '../../../lib/server-api/passwords';
 import { listDomains } from '../../../lib/server-api/domains';
+import { isClientUser } from '../../../lib/roles';
 import { resolvePortalCompany } from '../../../lib/portal-company';
 import { getEffectiveTimezone } from '../../../lib/date-format';
 import { formatDate } from '@weavestream/shared';
@@ -112,7 +113,8 @@ export default async function PortalLayout({
       getAssetCountsByLayout(company.id),
       listDomains(company.id, { limit: 1 }),
       listPasswords(company.id),
-      listSubnets(company.id),
+      // IPAM is closed to client users; contractors still use it here.
+      isClientUser(me) ? [] : listSubnets(company.id),
     ]);
   const passwordCount = passwordList.filter((p) => !p.archivedAt).length;
 

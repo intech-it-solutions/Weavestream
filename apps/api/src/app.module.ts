@@ -73,6 +73,7 @@ import { ApiKeySurfaceGuard } from './auth/guards/api-key-surface.guard.js';
 import { UserThrottlerGuard } from './auth/guards/user-throttler.guard.js';
 import { authThrottler } from './auth/guards/auth-throttle.js';
 import { PermissionGuard } from './rbac/permission.guard.js';
+import { ClientAccessGuard } from './rbac/client-access.guard.js';
 import { StepUpGuard } from './auth/step-up/step-up.guard.js';
 import { ContractorAccessGuard } from './rbac/contractor-access.guard.js';
 import { TenantContextInterceptor } from './auth/interceptors/tenant-context.interceptor.js';
@@ -206,6 +207,8 @@ import { httpSerializers } from './common/http-log-serializers.js';
     { provide: APP_GUARD, useClass: AuthGuard },
     { provide: APP_GUARD, useClass: UserThrottlerGuard },
     { provide: APP_GUARD, useClass: MfaEnrollmentGuard },
+    // 4a. Default deny for client users: only `@ClientAllowed()` routes are open.
+    { provide: APP_GUARD, useClass: ClientAccessGuard },
     // 4b. Runs once a principal exists: confines API keys to business routes
     //     so a leaked key cannot reach password/MFA/session management.
     { provide: APP_GUARD, useClass: ApiKeySurfaceGuard },

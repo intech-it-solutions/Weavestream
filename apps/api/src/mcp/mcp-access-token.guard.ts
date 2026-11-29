@@ -15,6 +15,7 @@ import { EnvService } from '../config/env.service.js';
 import { ipOf, userAgentOf } from '../common/request-meta.js';
 import { McpConnectionsService } from '../mcp-oauth/mcp-connections.service.js';
 import { OAuthProviderService } from '../mcp-oauth/oauth-provider.service.js';
+import { isStaffRole } from '../rbac/staff-role.js';
 import { connectionAllowed, MCP_SCOPE } from '../mcp-oauth/mcp-oauth.constants.js';
 import type { McpRequest } from './mcp-principal.js';
 
@@ -120,9 +121,11 @@ export class McpAccessTokenGuard implements CanActivate {
 
     const user = await this.prisma.user.findUnique({
       where: { id: connection.userId },
-      select: { isActive: true, mfaEnforcementCompletedAt: true },
+      select: { isActive: true, role: true, mfaEnforcementCompletedAt: true },
     });
     if (!user?.isActive || user.mfaEnforcementCompletedAt === null) return null;
+    // AI apps are closed to client users.
+    if (!isStaffRole(user.role)) return null;
 
     this.connections.touch(connection);
     return { connectionId: connection.id, userId: connection.userId, allowWrite: connection.allowWrite };

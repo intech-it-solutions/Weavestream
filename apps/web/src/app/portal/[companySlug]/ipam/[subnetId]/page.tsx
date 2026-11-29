@@ -4,6 +4,7 @@ import {
   getMeForMetadata,
   requireMe,
 } from '../../../../../lib/server-api/auth';
+import { isClientUser } from '../../../../../lib/roles';
 import { forMetadata } from '../../../../../lib/server-api/core';
 import { getSubnetDetail } from '../../../../../lib/server-api/ipam';
 import { resolvePortalCompany } from '../../../../../lib/portal-company';
@@ -18,7 +19,7 @@ export async function generateMetadata({
 }): Promise<Metadata> {
   const { companySlug, subnetId } = await params;
   const me = await getMeForMetadata();
-  if (!me) return {};
+  if (!me || isClientUser(me)) return {};
   let company: { id: string; name: string; slug: string };
   try {
     company = await resolvePortalCompany(me, companySlug);
@@ -36,6 +37,7 @@ export default async function PortalSubnetDetailPage({
 }) {
   const { companySlug, subnetId } = await params;
   const me = await requireMe();
+  if (isClientUser(me)) notFound();
   const company = await resolvePortalCompany(me, companySlug);
 
   const detail = await getSubnetDetail(company.id, subnetId);

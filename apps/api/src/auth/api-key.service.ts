@@ -12,6 +12,7 @@ import type { ApiKey, Prisma } from '@prisma/client';
 import type { CreateApiKeyInput } from '@weavestream/shared';
 import type { AuthedUser } from '../common/current-user.decorator.js';
 import type { RequestMeta } from '../common/request-meta.js';
+import { isStaffRole } from '../rbac/staff-role.js';
 import {
   assertDelegationAllowed,
   lockUserForDelegatedMint,
@@ -242,6 +243,10 @@ export class ApiKeyService {
    * the secret (AGENTS.md §2: audit the transition by reference, not value).
    */
   async create(actor: AuthedUser, dto: CreateApiKeyInput, meta: RequestMeta) {
+    // `ClientAccessGuard` refuses every client user's key, so none is minted.
+    if (!isStaffRole(actor.role)) {
+      throw new ForbiddenException('API keys are not available for this account.');
+    }
     // A key minted while the switch is off would be dead on arrival, and the
     // user would copy a token that cannot work. Refuse up front instead.
     if (!(await this.settings.apiKeysEnabled())) {

@@ -30,6 +30,7 @@ import { RequirePermission } from '../rbac/require-permission.decorator.js';
 import { ZodBody } from '../common/zod-validation.pipe.js';
 import { requestMetaOf as meta } from '../common/request-meta.js';
 import { EnvService } from '../config/env.service.js';
+import { ClientAllowed } from '../rbac/client-allowed.decorator.js';
 
 const ALLOWED_STATUSES: DomainStatusValue[] = [
   'OK',
@@ -59,6 +60,7 @@ export class DomainsController {
   ) {}
 
   @Get()
+  @ClientAllowed()
   @RequirePermission('domain.read', { companyIdFrom: 'params.companyId' })
   async list(
     @CurrentUser() actor: AuthedUser,
@@ -83,6 +85,7 @@ export class DomainsController {
   }
 
   @Get(':id')
+  @ClientAllowed()
   @RequirePermission('domain.read', { companyIdFrom: 'params.companyId' })
   async get(
     @CurrentUser() actor: AuthedUser,

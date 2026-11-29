@@ -4,6 +4,7 @@ import { searchQuerySchema, type SearchResponse } from '@weavestream/shared';
 import { SearchService, type MentionKind } from './search.service.js';
 import { CurrentUser, type AuthedUser } from '../common/current-user.decorator.js';
 import { AuthedOnly } from '../rbac/require-permission.decorator.js';
+import { ClientAllowed } from '../rbac/client-allowed.decorator.js';
 
 /**
  * Query-string coercion layer. Browsers send everything as strings,
@@ -58,6 +59,7 @@ export class SearchController {
   constructor(private readonly search: SearchService) {}
 
   @Get()
+  @ClientAllowed()
   @AuthedOnly()
   async query(
     @CurrentUser() actor: AuthedUser,

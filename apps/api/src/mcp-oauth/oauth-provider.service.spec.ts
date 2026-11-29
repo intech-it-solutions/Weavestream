@@ -119,3 +119,28 @@ describe('loopback redirects on the provider', () => {
     expect(client.metadata()).not.toHaveProperty('weavestream_loopback_rule');
   });
 });
+
+describe('findAccount', () => {
+  const account = async (user: Record<string, unknown> | null) => {
+    const oauth = new OAuthProviderService(
+      { values: { APP_URL: 'https://ws.example.test', COOKIE_SIGNING_KEY: 'k'.repeat(48) } } as never,
+      { user: { findUnique: async () => user } } as never,
+      { mcpRemoteEnabled: async () => true, mcpClientPolicy: async () => 'any' } as never,
+      {} as never,
+    );
+    // The library keeps its configuration private, so read ours before it does.
+    const { findAccount } = (
+      oauth as unknown as { configuration: (e: unknown) => { findAccount: (c: unknown, sub: string) => unknown } }
+    ).configuration({});
+    return findAccount({}, 'u-1');
+  };
+  const live = { isActive: true, mfaEnforcementCompletedAt: new Date() };
+
+  it('resolves a staff user', async () => {
+    await expect(account({ ...live, role: 'CONTRACTOR' })).resolves.toMatchObject({ accountId: 'u-1' });
+  });
+
+  it.each(['CLIENT_USER', 'PARTNER', undefined])('never issues a token for the role %p', async (role) => {
+    await expect(account({ ...live, role })).resolves.toBeUndefined();
+  });
+});

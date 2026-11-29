@@ -25,12 +25,14 @@ import { CurrentUser, type AuthedUser } from '../common/current-user.decorator.j
 import { RequirePermission } from '../rbac/require-permission.decorator.js';
 import { ZodBody } from '../common/zod-validation.pipe.js';
 import { requestMetaOf as meta } from '../common/request-meta.js';
+import { ClientAllowed } from '../rbac/client-allowed.decorator.js';
 
 @Controller({ path: 'companies/:companyId/folders', version: '1' })
 export class FoldersController {
   constructor(private readonly folders: FoldersService) {}
 
   @Get()
+  @ClientAllowed()
   @RequirePermission('article.read', { companyIdFrom: 'params.companyId' })
   async list(
     @CurrentUser() actor: AuthedUser,
@@ -40,6 +42,7 @@ export class FoldersController {
   }
 
   @Get('tree')
+  @ClientAllowed()
   @RequirePermission('article.read', { companyIdFrom: 'params.companyId' })
   async tree(
     @CurrentUser() actor: AuthedUser,
@@ -49,6 +52,7 @@ export class FoldersController {
   }
 
   @Get(':id')
+  @ClientAllowed()
   @RequirePermission('article.read', { companyIdFrom: 'params.companyId' })
   async get(
     @CurrentUser() actor: AuthedUser,

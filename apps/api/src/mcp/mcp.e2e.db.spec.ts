@@ -458,11 +458,8 @@ describeIfDb('remote MCP endpoint (DB integration, full app)', () => {
       userAgent: 'Claude-User',
     });
 
-    // A client user of the same company does not see the hidden article.
-    const asClient = await mcpClient(await connect(USER_C, false));
-    const listed = text(await asClient.callTool({ name: 'list_articles', arguments: { companyId: CO_X } }));
-    expect(listed).not.toContain(created.id);
-    await asClient.close();
+    // A client user cannot connect an AI app at all.
+    await expect(connect(USER_C, false)).rejects.toThrow();
     await client.close();
   });
 

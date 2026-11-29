@@ -27,12 +27,14 @@ import {
 } from '../rbac/require-permission.decorator.js';
 import { ZodBody } from '../common/zod-validation.pipe.js';
 import { ipOf, userAgentOf as uaOf } from '../common/request-meta.js';
+import { ClientAllowed } from '../rbac/client-allowed.decorator.js';
 
 @Controller({ path: 'companies', version: '1' })
 export class CompaniesController {
   constructor(private readonly companies: CompaniesService) {}
 
   @Get()
+  @ClientAllowed()
   // Listing is filtered server-side: SUPER_ADMINs see everything,
   // OPERATORs with non-NONE `globalAccess` see every non-archived
   // company (modulo their membership overrides), and everyone else is
@@ -71,6 +73,7 @@ export class CompaniesController {
   }
 
   @Get(':id')
+  @ClientAllowed()
   @RequirePermission('company.read', { companyIdFrom: 'params.id' })
   async get(
     @CurrentUser() user: AuthedUser,

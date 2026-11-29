@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import type { Me } from '../../lib/server-api/auth';
 import type { CompanyListItem } from '../../lib/server-api/companies';
 import type { LayoutSummary } from '@weavestream/shared';
-import { canAccessAdminShell, initialsFromName } from '../../lib/roles';
+import { canAccessAdminShell, initialsFromName, isClientUser } from '../../lib/roles';
 import { companyShellNav } from '../../lib/company-shell-nav';
 import { LayoutSwatch } from '../ui';
 import { Sidebar, type SidebarSection } from './sidebar';
@@ -157,7 +157,7 @@ export function CompanyShell({
 
   const showDomains = isAdmin || portalHasDomains;
   const showPasswords = isAdmin || portalHasPasswords;
-  const showIpam = isAdmin || (portalHasSubnets ?? false);
+  const showIpam = isAdmin || (!isClientUser(me) && portalHasSubnets);
   // Portal nav is intentionally a subset: no All-assets catch-all.
   // Photos is shared between admin and portal — the API filters out
   // uploads whose parent isn't visible to CLIENT_USER, so the gallery
@@ -393,7 +393,7 @@ export function CompanyShell({
           {children}
         </main>
         {isAdmin && <CompanyChatContext companyId={company.id} />}
-        <ChatPanel />
+        {!isClientUser(me) && <ChatPanel />}
       </div>
     </SearchPaletteProvider>
     </SidebarActiveProvider>

@@ -25,6 +25,7 @@ import { ZodBody } from '../common/zod-validation.pipe.js';
 import { requestMetaOf } from '../common/request-meta.js';
 import { RequireStepUp } from '../auth/step-up/require-step-up.decorator.js';
 import { InteractiveOnly } from '../auth/interactive-only.decorator.js';
+import { ClientAllowed } from '../rbac/client-allowed.decorator.js';
 
 @Controller({ path: 'settings', version: '1' })
 export class SettingsController {
@@ -36,6 +37,7 @@ export class SettingsController {
    * be fast and cheap — see the 5s in-process cache in SettingsService.
    */
   @Get()
+  @ClientAllowed()
   @AuthedOnly()
   async get() {
     return this.settings.get();

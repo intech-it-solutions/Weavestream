@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { LinkBtn, Panel, Tag } from '../../components/ui';
 import { FormattedDateTime } from '../../lib/timezone-context';
-import { membershipRoleLabel, roleLabel } from '../../lib/roles';
+import { meTabIdsFor, membershipRoleLabel, roleLabel, type MeTabId } from '../../lib/roles';
 import type { Me } from '../../lib/server-api/auth';
 import { ProfileForm } from './profile-form';
 import { PasswordForm } from './password-form';
@@ -16,14 +16,7 @@ import { AppearanceForm } from './appearance-form';
 import { MfaBackupCodes } from './mfa-backup-codes';
 import { SsoLink, type SsoLinkStatus } from './sso-link';
 
-type TabId =
-  | 'profile'
-  | 'memberships'
-  | 'appearance'
-  | 'security'
-  | 'sessions'
-  | 'api-keys'
-  | 'ai-connections';
+type TabId = MeTabId;
 
 type Session = {
   id: string;
@@ -102,6 +95,7 @@ export function MeTabs({
   ssoResult?: string | null;
 }) {
   const connectionCount = connectionsLoadFailed ? null : connections.length;
+  const tabIds = meTabIdsFor(me.role);
   const router = useRouter();
   const sp = useSearchParams();
   const [tab, setTab] = useState<TabId>(initialTab);
@@ -130,7 +124,7 @@ export function MeTabs({
           overflowX: 'auto',
         }}
       >
-        {TABS.map((t) => {
+        {TABS.filter((t) => tabIds.includes(t.id)).map((t) => {
           const active = t.id === tab;
           return (
             <button

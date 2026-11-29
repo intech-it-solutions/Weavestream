@@ -17,7 +17,7 @@ function makeGuard({
     allowWrite: false,
     lastUsedAt: null,
   } as Record<string, unknown> | null,
-  user = { isActive: true, mfaEnforcementCompletedAt: new Date() } as Record<string, unknown> | null,
+  user = { isActive: true, role: 'OPERATOR', mfaEnforcementCompletedAt: new Date() } as Record<string, unknown> | null,
   enabled = true,
   policy = 'claude_chatgpt' as 'claude_chatgpt' | 'any',
   limit = 600,
@@ -108,6 +108,8 @@ describe('McpAccessTokenGuard', () => {
     ['the connection is revoked or expired', { connection: null }],
     ['the connection belongs to someone else', { connection: { id: 'c-1', userId: 'u-2', allowWrite: false } }],
     ['the user is deactivated', { user: { isActive: false, mfaEnforcementCompletedAt: new Date() } }],
+    ['the user is a client user', { user: { isActive: true, role: 'CLIENT_USER', mfaEnforcementCompletedAt: new Date() } }],
+    ['the role is unknown', { user: { isActive: true, role: 'PARTNER', mfaEnforcementCompletedAt: new Date() } }],
     ['the user has not finished MFA enrollment', { user: { isActive: true, mfaEnforcementCompletedAt: null } }],
   ])('401 when %s', async (_label, opts) => {
     const { guard } = makeGuard(opts as never);

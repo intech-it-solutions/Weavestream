@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
+import { useIsClientUser } from '../../lib/use-client-user';
 import { fetchRelations, type RelationEntityType } from './api';
 
 /**
@@ -12,9 +13,10 @@ export function useRelations(
   entityType: RelationEntityType,
   entityId: string,
 ) {
+  const closed = useIsClientUser();
   return useQuery({
     queryKey: ['relations', companyId, entityType, entityId] as const,
     queryFn: () => fetchRelations(companyId!, entityType, entityId),
-    enabled: companyId !== null,
+    enabled: companyId !== null && !closed,
   });
 }

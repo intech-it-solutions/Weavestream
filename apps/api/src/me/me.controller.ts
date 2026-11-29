@@ -27,6 +27,7 @@ import { RequireStepUp } from '../auth/step-up/require-step-up.decorator.js';
 import { setUiCookie } from '../auth/cookies.js';
 import { EnvService } from '../config/env.service.js';
 import { ipOf, userAgentOf as uaOf } from '../common/request-meta.js';
+import { ClientAllowed } from '../rbac/client-allowed.decorator.js';
 
 @Controller({ path: 'me', version: '1' })
 @AuthedOnly()
@@ -37,6 +38,7 @@ export class MeController {
   ) {}
 
   @Get()
+  @ClientAllowed()
   async profile(@CurrentUser() user: AuthedUser) {
     // `passwordAccess` is the user's own scope, a UI hint only (hide "New
     // password" per company via `passwordAccessForCompany`). Every password
@@ -46,11 +48,13 @@ export class MeController {
   }
 
   @Get('sessions')
+  @ClientAllowed()
   async sessions(@CurrentUser() user: AuthedUser) {
     return this.me.listSessions(user.id, user.sessionId);
   }
 
   @Patch()
+  @ClientAllowed()
   async update(
     @CurrentUser() user: AuthedUser,
     @Body(new ZodBody(updateMeSchema)) dto: UpdateMeInput,
@@ -60,6 +64,7 @@ export class MeController {
   }
 
   @Post('change-password')
+  @ClientAllowed()
   @HttpCode(HttpStatus.OK)
   // Edge-level cap on the current-password re-check, parity with the
   // login / MFA / step-up endpoints (the service also enforces a
@@ -75,12 +80,14 @@ export class MeController {
   }
 
   @Post('sessions/revoke-others')
+  @ClientAllowed()
   @HttpCode(HttpStatus.OK)
   async revokeOthers(@CurrentUser() user: AuthedUser, @Req() req: Request) {
     return this.me.revokeOtherSessions(user, { ip: ipOf(req), userAgent: uaOf(req) });
   }
 
   @Post('mfa/backup-codes/regenerate')
+  @ClientAllowed()
   @HttpCode(HttpStatus.OK)
   // A fresh code set is a durable persistence credential — ten single-use
   // bypasses of the second factor — so it needs a valid recent step-up,
@@ -113,6 +120,7 @@ export class MeController {
    * Next.js root layout can apply them on first byte.
    */
   @Patch('preferences')
+  @ClientAllowed()
   async updatePreferences(
     @CurrentUser() user: AuthedUser,
     @Body(new ZodBody(userUiPreferencesUpdateSchema))

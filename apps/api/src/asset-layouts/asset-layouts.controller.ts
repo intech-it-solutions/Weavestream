@@ -32,6 +32,7 @@ import {
 } from '../rbac/require-permission.decorator.js';
 import { ZodBody } from '../common/zod-validation.pipe.js';
 import { requestMetaOf as meta } from '../common/request-meta.js';
+import { ClientAllowed } from '../rbac/client-allowed.decorator.js';
 
 /**
  * Phase 3 global AssetLayout surface. Reads are `@AuthedOnly` (every
@@ -52,6 +53,7 @@ export class AssetLayoutsController {
   constructor(private readonly layouts: AssetLayoutsService) {}
 
   @Get()
+  @ClientAllowed()
   @AuthedOnly()
   async list(
     @CurrentUser() actor: AuthedUser,
@@ -67,6 +69,7 @@ export class AssetLayoutsController {
   }
 
   @Get(':id')
+  @ClientAllowed()
   @AuthedOnly()
   async get(
     @CurrentUser() actor: AuthedUser,

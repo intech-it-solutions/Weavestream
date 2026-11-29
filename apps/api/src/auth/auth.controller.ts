@@ -42,6 +42,7 @@ import {
   setUiCookie,
 } from './cookies.js';
 import { ipOf, userAgentOf } from '../common/request-meta.js';
+import { ClientAllowed } from '../rbac/client-allowed.decorator.js';
 
 @Controller({ path: 'auth', version: '1' })
 export class AuthController {
@@ -95,6 +96,7 @@ export class AuthController {
 
   @MfaSetupAllowed()
   @Post('mfa/enroll')
+  @ClientAllowed()
   @HttpCode(HttpStatus.OK)
   async enrollMfa(
     @CurrentUser() user: AuthedUser,
@@ -156,6 +158,7 @@ export class AuthController {
 
   @AuthedOnly()
   @Post('logout')
+  @ClientAllowed()
   @HttpCode(HttpStatus.OK)
   async logout(
     @CurrentUser() user: AuthedUser,
@@ -169,6 +172,7 @@ export class AuthController {
 
   @AuthedOnly()
   @Get('me')
+  @ClientAllowed()
   async me(@CurrentUser() user: AuthedUser) {
     return this.auth.me(user.id);
   }

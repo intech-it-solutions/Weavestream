@@ -30,6 +30,7 @@ import { CurrentUser, type AuthedUser } from '../common/current-user.decorator.j
 import { RequirePermission } from '../rbac/require-permission.decorator.js';
 import { ZodBody, ZodParam } from '../common/zod-validation.pipe.js';
 import { requestMetaOf as meta } from '../common/request-meta.js';
+import { ClientAllowed } from '../rbac/client-allowed.decorator.js';
 
 /**
  * `POST` body flag for the editor's "Save draft" on a new article. Kept
@@ -45,6 +46,7 @@ export class ArticlesController {
   constructor(private readonly articles: ArticlesService) {}
 
   @Get()
+  @ClientAllowed()
   @RequirePermission('article.read', { companyIdFrom: 'params.companyId' })
   async list(
     @CurrentUser() actor: AuthedUser,
@@ -81,6 +83,7 @@ export class ArticlesController {
   }
 
   @Get('by-slug/:slug')
+  @ClientAllowed()
   @RequirePermission('article.read', { companyIdFrom: 'params.companyId' })
   async getBySlug(
     @CurrentUser() actor: AuthedUser,
@@ -91,6 +94,7 @@ export class ArticlesController {
   }
 
   @Get(':id')
+  @ClientAllowed()
   @RequirePermission('article.read', { companyIdFrom: 'params.companyId' })
   async get(
     @CurrentUser() actor: AuthedUser,

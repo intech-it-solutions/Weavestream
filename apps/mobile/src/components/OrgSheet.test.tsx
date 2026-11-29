@@ -43,10 +43,11 @@ jest.mock('../lib/org-scope', () => ({
 jest.mock('../lib/api', () => ({ apiFetch: jest.fn() }));
 const { apiFetch } = jest.requireMock('../lib/api') as { apiFetch: jest.Mock };
 
-function renderSheet(onClose = jest.fn()) {
+function renderSheet(onClose = jest.fn(), role?: string) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
+  if (role) client.setQueryData(['me'], { role });
   const Wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
   );
@@ -84,6 +85,20 @@ const star = (over: Record<string, unknown> = {}) => ({
   companyName: 'Harbor Ridge Schools',
   archivedAt: null,
   ...over,
+});
+
+it('a client user gets the companies without asking for stars', async () => {
+  route({ companies: { items: [{ id: 'org-1', name: 'Own Company', archivedAt: null }] } });
+  renderSheet(jest.fn(), 'CLIENT_USER');
+  expect(await screen.findByText('Own Company')).toBeInTheDocument();
+  expect(apiFetch.mock.calls.some(([p]) => String(p).startsWith('/me/stars'))).toBe(false);
+});
+
+it('a client user with no company sees the empty state, not a spinner', async () => {
+  currentOrg = null;
+  route({});
+  renderSheet(jest.fn(), 'CLIENT_USER');
+  expect(await screen.findByText(/No organizations/)).toBeInTheDocument();
 });
 
 beforeEach(() => {

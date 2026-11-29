@@ -31,6 +31,32 @@ export type { ViewerLike } from '@weavestream/shared';
 // Role predicates
 // ───────────────────────────────────────────────────────────────────
 
+/**
+ * A client user. The API refuses them every closed feature; this only hides
+ * the entries that would lead there.
+ */
+export function isClientUser(me: { role: UserRole | string }): boolean {
+  return me.role === 'CLIENT_USER';
+}
+
+export const ME_TAB_IDS = [
+  'profile',
+  'memberships',
+  'appearance',
+  'security',
+  'sessions',
+  'api-keys',
+  'ai-connections',
+] as const;
+export type MeTabId = (typeof ME_TAB_IDS)[number];
+
+/** The profile tabs a role has. API keys and AI apps are closed to clients. */
+export function meTabIdsFor(role: UserRole | string): MeTabId[] {
+  return ME_TAB_IDS.filter(
+    (id) => !isClientUser({ role }) || (id !== 'api-keys' && id !== 'ai-connections'),
+  );
+}
+
 export function isOperator(role: UserRole | string | undefined | null): boolean {
   return !!role && OPERATOR_ROLES.includes(role as UserRole);
 }

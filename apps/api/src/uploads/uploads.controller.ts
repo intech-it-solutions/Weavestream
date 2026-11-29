@@ -32,6 +32,7 @@ import { RequirePermission } from '../rbac/require-permission.decorator.js';
 import { ZodBody } from '../common/zod-validation.pipe.js';
 import { requestMetaOf as meta } from '../common/request-meta.js';
 import { contentDispositionFor } from '../common/content-disposition.js';
+import { ClientAllowed } from '../rbac/client-allowed.decorator.js';
 
 /**
  * Company-scoped upload endpoints.
@@ -81,6 +82,7 @@ export class UploadsController {
    * refuses to dump a whole tenant's uploads.
    */
   @Get()
+  @ClientAllowed()
   @RequirePermission('upload.read', { companyIdFrom: 'params.companyId' })
   async list(
     @CurrentUser() actor: AuthedUser,
@@ -159,6 +161,7 @@ export class UploadsController {
   }
 
   @Get(':id')
+  @ClientAllowed()
   @RequirePermission('upload.read', { companyIdFrom: 'params.companyId' })
   async get(
     @CurrentUser() actor: AuthedUser,
@@ -169,6 +172,7 @@ export class UploadsController {
   }
 
   @Get(':id/download')
+  @ClientAllowed()
   @RequirePermission('upload.read', { companyIdFrom: 'params.companyId' })
   async download(
     @CurrentUser() actor: AuthedUser,
@@ -183,6 +187,7 @@ export class UploadsController {
   }
 
   @Get(':id/thumbnail')
+  @ClientAllowed()
   @RequirePermission('upload.read', { companyIdFrom: 'params.companyId' })
   async thumbnail(
     @CurrentUser() actor: AuthedUser,
@@ -220,6 +225,7 @@ export class UploadsController {
    * declared `Content-Type` is honoured even if the web layer is bypassed.
    */
   @Get(':id/image')
+  @ClientAllowed()
   @RequirePermission('upload.read', { companyIdFrom: 'params.companyId' })
   async image(
     @CurrentUser() actor: AuthedUser,
@@ -344,6 +350,7 @@ export class PhotosController {
   constructor(private readonly uploads: UploadsService) {}
 
   @Get()
+  @ClientAllowed()
   @RequirePermission('upload.read', { companyIdFrom: 'params.companyId' })
   async list(
     @CurrentUser() actor: AuthedUser,

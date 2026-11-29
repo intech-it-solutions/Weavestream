@@ -50,6 +50,7 @@ import { InteractiveOnly } from '../auth/interactive-only.decorator.js';
 import { ZodBody, ZodParam } from '../common/zod-validation.pipe.js';
 import { requestMetaOf as meta } from '../common/request-meta.js';
 import { PermissionService } from '../rbac/permission.service.js';
+import { ClientAllowed } from '../rbac/client-allowed.decorator.js';
 
 /**
  * Company-scoped asset endpoints. Path carries `:companyId` so the
@@ -106,6 +107,7 @@ export class AssetsController {
   }
 
   @Get()
+  @ClientAllowed()
   @RequirePermission('asset.read', { companyIdFrom: 'params.companyId' })
   async list(
     @CurrentUser() actor: AuthedUser,
@@ -151,6 +153,7 @@ export class AssetsController {
    * route doesn't swallow the `counts-by-layout` literal.
    */
   @Get('counts-by-layout')
+  @ClientAllowed()
   @RequirePermission('asset.read', { companyIdFrom: 'params.companyId' })
   async countsByLayout(
     @Param('companyId', new ParseUUIDPipe()) companyId: string,
@@ -289,6 +292,7 @@ export class AssetsController {
   }
 
   @Get(':id')
+  @ClientAllowed()
   @RequirePermission('asset.read', { companyIdFrom: 'params.companyId' })
   async get(
     @CurrentUser() actor: AuthedUser,

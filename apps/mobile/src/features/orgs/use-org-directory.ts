@@ -2,6 +2,7 @@ import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
 import type { StarredItem } from '@weavestream/shared';
 import { apiFetch } from '../../lib/api';
+import { useIsClientUser } from '../../lib/use-client-user';
 import { toOrg, useOrgScope, type Org } from '../../lib/org-scope';
 
 /**
@@ -54,6 +55,7 @@ export function useOrgDirectory({
   enabled: boolean;
 }) {
   const { currentOrg } = useOrgScope();
+  const isClient = useIsClientUser();
   const debouncedFilter = useDebounced(filter.trim(), FILTER_DEBOUNCE_MS);
   const isFiltering = debouncedFilter.length > 0;
 
@@ -74,9 +76,10 @@ export function useOrgDirectory({
   });
 
   // Only needed for the Pinned block, so it does not run while filtering.
+  // Stars are closed to client users.
   const stars = useQuery({
     queryKey: ['me-stars'],
-    enabled: enabled && !isFiltering,
+    enabled: enabled && !isFiltering && !isClient,
     queryFn: ({ signal }) =>
       apiFetch<{ items: StarredItem[] }>('/me/stars', { signal }),
   });
@@ -126,7 +129,7 @@ export function useOrgDirectory({
 
   // A disabled query reports `isPending` in v5, so the stars half is only
   // consulted while it is actually enabled.
-  const starsPending = !isFiltering && stars.isPending && !stars.isError;
+  const starsPending = !isFiltering && !isClient && stars.isPending && !stars.isError;
   const loading = (companies.isPending && !companies.isError) || starsPending;
 
   /**

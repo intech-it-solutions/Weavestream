@@ -93,7 +93,7 @@ function makeService({ enabled = true }: { enabled?: boolean } = {}) {
 }
 
 const META = { ip: '198.51.100.7', userAgent: 'jest' };
-const ACTOR = { id: 'u-1', sessionId: 's-1' } as never;
+const ACTOR = { id: 'u-1', sessionId: 's-1', role: 'OPERATOR' } as never;
 
 describe('ApiKeyService', () => {
   describe('mint', () => {
@@ -247,6 +247,14 @@ describe('ApiKeyService', () => {
   });
 
   describe('create', () => {
+    it.each(['CLIENT_USER', 'PARTNER', undefined])('mints nothing for the role %p', async (role) => {
+      const { svc, rows } = makeService();
+      await expect(
+        svc.create({ id: 'u-1', sessionId: 's-1', role } as never, { name: 'x' }, META),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      expect(rows.size).toBe(0);
+    });
+
     it('audits the mint by reference and never logs the secret', async () => {
       const { svc, audit } = makeService();
       const out = await svc.create(ACTOR, { name: 'mcp' }, META);

@@ -2,6 +2,8 @@ import type { Metadata } from 'next';
 
 export const metadata: Metadata = { title: 'IPAM' };
 
+import { notFound } from 'next/navigation';
+import { isClientUser } from '../../../../lib/roles';
 import { requireMe } from '../../../../lib/server-api/auth';
 import { listSubnets } from '../../../../lib/server-api/ipam';
 import { resolvePortalCompany } from '../../../../lib/portal-company';
@@ -16,6 +18,7 @@ export default async function PortalIpamPage({
 }) {
   const { companySlug } = await params;
   const me = await requireMe();
+  if (isClientUser(me)) notFound();
   const company = await resolvePortalCompany(me, companySlug);
   const companyId = company.id;
 

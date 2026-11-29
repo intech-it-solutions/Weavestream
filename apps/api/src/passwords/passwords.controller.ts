@@ -36,6 +36,7 @@ import { RequirePermission } from '../rbac/require-permission.decorator.js';
 import { PasswordsService } from './passwords.service.js';
 import { requestMetaOf as meta } from '../common/request-meta.js';
 import { VaultReveal } from '../auth/vault-reveal.decorator.js';
+import { ClientAllowed } from '../rbac/client-allowed.decorator.js';
 
 /**
  * Phase 10 — Passwords REST controller.
@@ -54,6 +55,7 @@ export class PasswordsController {
   constructor(private readonly passwords: PasswordsService) {}
 
   @Get()
+  @ClientAllowed()
   @RequirePermission('password.read', { companyIdFrom: 'params.companyId' })
   async list(
     @CurrentUser() actor: AuthedUser,
@@ -75,6 +77,7 @@ export class PasswordsController {
   }
 
   @Get(':id')
+  @ClientAllowed()
   @RequirePermission('password.read', { companyIdFrom: 'params.companyId' })
   async get(
     @CurrentUser() actor: AuthedUser,
@@ -169,6 +172,7 @@ export class PasswordsController {
    * vault but loose enough for normal "open 5 tabs in a row" workflows.
    */
   @Post(':id/reveal')
+  @ClientAllowed()
   // Decrypts a stored credential: denied to API keys unless the key was
   // minted with `allowPasswordReveal`. See VaultReveal.
   @VaultReveal()
@@ -212,6 +216,7 @@ export class PasswordsController {
    * of the underlying secret still go through `/reveal`, which is.
    */
   @Post(':id/totp')
+  @ClientAllowed()
   // Decrypts a stored credential: denied to API keys unless the key was
   // minted with `allowPasswordReveal`. See VaultReveal.
   @VaultReveal()
@@ -246,6 +251,7 @@ export class PasswordFoldersController {
   constructor(private readonly passwords: PasswordsService) {}
 
   @Get()
+  @ClientAllowed()
   @RequirePermission('password.read', { companyIdFrom: 'params.companyId' })
   async list(
     @CurrentUser() actor: AuthedUser,

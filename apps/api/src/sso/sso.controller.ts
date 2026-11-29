@@ -32,6 +32,7 @@ import {
 } from '../auth/cookies.js';
 import { requestMetaOf } from '../common/request-meta.js';
 import { SsoService, STEP_UP_RETURN_PATHS } from './sso.service.js';
+import { ClientAllowed } from '../rbac/client-allowed.decorator.js';
 
 /**
  * Per-IP limit for the public sign-in routes. Not the password-login
@@ -96,6 +97,7 @@ export class SsoController {
   @InteractiveOnly()
   @Throttle({ global: { limit: 10, ttl: 60_000 } })
   @Get('step-up')
+  @ClientAllowed()
   @Header('Cache-Control', 'no-store')
   async stepUp(
     @CurrentUser() user: AuthedUser,
@@ -134,6 +136,7 @@ export class SsoController {
   @RequireStepUp()
   @Throttle({ global: { limit: 10, ttl: 60_000 } })
   @Get('link')
+  @ClientAllowed()
   @Header('Cache-Control', 'no-store')
   async link(
     @CurrentUser() user: AuthedUser,
@@ -164,6 +167,7 @@ export class SsoController {
   @RequireStepUp()
   @Throttle({ global: { limit: 10, ttl: 60_000 } })
   @Delete('link')
+  @ClientAllowed()
   @Header('Cache-Control', 'no-store')
   async unlink(@CurrentUser() user: AuthedUser, @Req() req: Request): Promise<{ ok: true }> {
     if (!(await this.sso.isEnabled())) throw new NotFoundException();
@@ -173,6 +177,7 @@ export class SsoController {
   @AuthedOnly()
   @InteractiveOnly()
   @Get('link/status')
+  @ClientAllowed()
   @Header('Cache-Control', 'no-store')
   async linkStatus(
     @CurrentUser() user: AuthedUser,

@@ -29,6 +29,7 @@ import { UUID_RE } from '../../lib/uuid';
 import { deviceTimeZone } from '../../lib/timezone';
 import { AttachmentsSection } from '../attachments/AttachmentsSection';
 import { RelatedSection } from '../relations/RelatedSection';
+import { useIsClientUser } from '../../lib/use-client-user';
 import { useRelations } from '../relations/queries';
 import { AssetFieldRows } from './FieldValueDisplay';
 import { LayoutTile } from './LayoutTile';
@@ -88,6 +89,7 @@ function AssetDetailLoaded({ assetId }: { assetId: string }) {
 
   const orgId = currentOrg?.id ?? null;
   const detailQuery = useAssetDetail(orgId, assetId);
+  const isClient = useIsClientUser();
   const relationsQuery = useRelations(orgId, 'asset', assetId);
   const credentialsQuery = useAssetCredentials(orgId, assetId);
   const archiveMutation = useArchiveAsset(orgId);
@@ -155,8 +157,10 @@ function AssetDetailLoaded({ assetId }: { assetId: string }) {
     );
   }
 
-  const relatedGroups = relationsQuery.data
-    ? mergeCredentialGroups(relationsQuery.data, credentialsQuery.data ?? [])
+  // Related items are closed to client users; their credentials still show.
+  const related = isClient ? { asset: [], article: [], password: [] } : relationsQuery.data;
+  const relatedGroups = related
+    ? mergeCredentialGroups(related, credentialsQuery.data ?? [])
     : undefined;
 
   const provSummary = detail ? provenanceSummary(detail.provenance) : null;

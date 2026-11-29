@@ -23,6 +23,7 @@ import {
 import { ZodBody } from '../../common/zod-validation.pipe.js';
 import { requestMetaOf } from '../../common/request-meta.js';
 import { StepUpService } from './step-up.service.js';
+import { ClientAllowed } from '../../rbac/client-allowed.decorator.js';
 
 /**
  * Step-up (re-authentication) endpoints.
@@ -44,6 +45,7 @@ export class StepUpController {
    */
   @AuthedOnly()
   @Get()
+  @ClientAllowed()
   @Header('Cache-Control', 'no-store')
   async status(@CurrentUser() user: AuthedUser): Promise<StepUpStatus> {
     return this.stepUp.status(user);
@@ -56,6 +58,7 @@ export class StepUpController {
   @AuthedOnly()
   @Throttle({ global: { limit: 10, ttl: 60_000 } })
   @Post('verify')
+  @ClientAllowed()
   @HttpCode(HttpStatus.OK)
   async verify(
     @CurrentUser() user: AuthedUser,

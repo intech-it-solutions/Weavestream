@@ -94,8 +94,9 @@ function route({
   });
 }
 
-function renderDetail(articleId = ART) {
+function renderDetail(articleId = ART, role?: string) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  if (role) client.setQueryData(['me'], { role });
   const Wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
   );
@@ -110,6 +111,14 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockScope = readyScope();
   route();
+});
+
+describe('ArticleDetailScreen for a client user', () => {
+  it('never asks for related items, and still renders', async () => {
+    renderDetail(ART, 'CLIENT_USER');
+    expect(await screen.findByText('Pines site reboot order')).toBeInTheDocument();
+    expect(apiFetch.mock.calls.some(([p]) => String(p).includes('/relations'))).toBe(false);
+  });
 });
 
 describe('ArticleDetailScreen rendering', () => {

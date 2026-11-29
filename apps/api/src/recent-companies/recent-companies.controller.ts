@@ -13,6 +13,7 @@ import {
   type AuthedUser,
 } from '../common/current-user.decorator.js';
 import { AuthedOnly } from '../rbac/require-permission.decorator.js';
+import { ClientAllowed } from '../rbac/client-allowed.decorator.js';
 
 /**
  * Last visited companies for the signed-in user — feeds the header
@@ -34,11 +35,13 @@ export class RecentCompaniesController {
   constructor(private readonly recents: RecentCompaniesService) {}
 
   @Get()
+  @ClientAllowed()
   async list(@CurrentUser() user: AuthedUser) {
     return this.recents.list(user);
   }
 
   @Put(':id')
+  @ClientAllowed()
   @HttpCode(HttpStatus.NO_CONTENT)
   async record(
     @CurrentUser() user: AuthedUser,

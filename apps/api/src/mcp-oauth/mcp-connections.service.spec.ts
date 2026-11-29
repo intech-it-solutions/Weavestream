@@ -101,3 +101,21 @@ describe('McpConnectionsService.revokeOwn is unchanged', () => {
     expect(prisma.mcpConnection.updateMany).toHaveBeenCalled();
   });
 });
+
+describe('McpConnectionsService.create', () => {
+  const input = {
+    clientId: 'https://claude.ai/oauth/mcp-client-metadata',
+    clientName: 'App',
+    redirectHost: 'claude.ai',
+    grantId: 'g-1',
+    allowWrite: false,
+    expiresAt: new Date(),
+  };
+  it.each(['CLIENT_USER', 'PARTNER', undefined])('creates nothing for the role %p', async (role) => {
+    const { service, prisma } = build('OPERATOR');
+    await expect(
+      service.create({ id: 'actor-1', role } as never, input, META),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+});
