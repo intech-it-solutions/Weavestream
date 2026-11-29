@@ -139,21 +139,14 @@ export function CompanyShell({
     : `/portal/${company.slug}`;
 
   const activeLayouts = layouts.filter((l) => l.archivedAt === null);
-  // Clients only ever see client-visible fields; filtering layouts
-  // themselves isn't necessary (the API already returns only what
-  // they're allowed to read), but we hide ones where every field is
-  // internal so an empty-detail view never materialises. Portal mode
-  // additionally hides layouts with zero assets in this tenant —
-  // clients can't create anything, so a layout with no content is a
-  // dead link. Admin mode keeps empty layouts visible because
-  // operators need to discover them to seed the first asset.
+  // The API gives a client user only the types they can see an asset of, and
+  // counts only those assets. Portal mode hides types with no asset for
+  // everyone: nothing can be created there, so an empty one is a dead link.
+  // Admin mode keeps empty types visible because operators need to discover
+  // them to seed the first asset.
   const visibleLayouts = isAdmin
     ? activeLayouts
-    : activeLayouts
-        .filter((l) =>
-          l.fields.some((f) => f.visibleToClients && f.archivedAt === null),
-        )
-        .filter((l) => (counts[l.id] ?? 0) > 0);
+    : activeLayouts.filter((l) => (counts[l.id] ?? 0) > 0);
 
   const showDomains = isAdmin || portalHasDomains;
   const showPasswords = isAdmin || portalHasPasswords;

@@ -20,6 +20,8 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import { AuditLogService } from '../audit/audit.service.js';
 import { FieldTypesRegistry } from '../field-types/field-types.registry.js';
 import { SearchIndexService } from '../search/search-index.service.js';
+import { clientRecordWhere, isClientReader } from '../client-visibility/client-visibility.js';
+import { allowedCompanyIds } from '../rbac/permission.service.js';
 import type { AuthedUser } from '../common/current-user.decorator.js';
 import { assertStringIdList } from '../common/safe-id-list.js';
 import { describeError } from '../common/describe-error.js';
@@ -105,9 +107,24 @@ export class AssetLayoutsService {
   private fieldsInclude(role: AuthedUser['role']) {
     return {
       fields: {
-        ...(role === 'CLIENT_USER' ? { where: { visibleToClients: true } } : {}),
+        ...(isClientReader(role) ? { where: { visibleToClients: true, archivedAt: null } } : {}),
         orderBy: { position: 'asc' as const },
       },
+    };
+  }
+
+  /**
+   * The catalogue is global, so a client user gets only the types they can see
+   * an asset of, in their own companies. Anyone else gets all of them.
+   */
+  private async typesFor(
+    actor: AuthedUser,
+  ): Promise<Pick<Prisma.AssetLayoutWhereInput, 'archivedAt' | 'assets'>> {
+    if (!isClientReader(actor.role)) return {};
+    const companyIds = [...((await allowedCompanyIds(this.prisma, actor)) ?? [])];
+    return {
+      archivedAt: null,
+      assets: { some: { companyId: { in: companyIds }, ...clientRecordWhere() } },
     };
   }
 
@@ -124,7 +141,7 @@ export class AssetLayoutsService {
       ];
     }
     const layouts = await this.prisma.assetLayout.findMany({
-      where,
+      where: { ...where, ...(await this.typesFor(actor)) },
       // Operator-curated position first; then alphabetical tiebreak so
       // layouts with the default position (0) fall back to a stable
       // ordering. Archived last so the UI can split them visually.
@@ -140,7 +157,7 @@ export class AssetLayoutsService {
 
   async get(actor: AuthedUser, id: string): Promise<SerializedLayout> {
     const layout = await this.prisma.assetLayout.findUnique({
-      where: { id },
+      where: { id, ...(await this.typesFor(actor)) },
       include: this.fieldsInclude(actor.role),
     });
     if (!layout) throw new NotFoundException();
@@ -890,14 +907,14 @@ export class AssetLayoutsService {
       position: layout.position,
       archivedAt: layout.archivedAt,
       // A client reader is not told which staff user created the layout.
-      createdBy: role === 'CLIENT_USER' ? null : layout.createdBy,
+      createdBy: role !== undefined && isClientReader(role) ? null : layout.createdBy,
       createdAt: layout.createdAt,
       updatedAt: layout.updatedAt,
       fields: fields
         .filter((f) => f.archivedAt === null)
         // Defense-in-depth only — the authoritative CLIENT_USER filter is
         // the relation `WHERE` in `fieldsInclude` (query layer, §1).
-        .filter((f) => role !== 'CLIENT_USER' || f.visibleToClients)
+        .filter((f) => role === undefined || !isClientReader(role) || f.visibleToClients)
         .sort((a, b) => a.position - b.position)
         .map((f) => ({
           id: f.id,

@@ -71,8 +71,23 @@ function makePrisma() {
       findMany: jest.fn(),
       findUnique: jest.fn(),
     },
+    // The client user's companies.
+    membership: { findMany: jest.fn().mockResolvedValue([{ companyId: 'co-1' }]) },
   };
 }
+
+/** A type with at least one asset this client user can see. */
+const SHOWN_TYPE = {
+  archivedAt: null,
+  assets: {
+    some: {
+      companyId: { in: ['co-1'] },
+      visibleToClients: true,
+      archivedAt: null,
+      company: { portalEnabled: true, archivedAt: null },
+    },
+  },
+};
 
 function makeService(prisma: ReturnType<typeof makePrisma>) {
   return new AssetLayoutsService(
@@ -103,14 +118,30 @@ describe('AssetLayoutsService read-path field visibility', () => {
       await makeService(prisma).list(CLIENT);
       expect(prisma.assetLayout.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
+          where: SHOWN_TYPE,
           include: {
             fields: {
-              where: { visibleToClients: true },
+              where: { visibleToClients: true, archivedAt: null },
               orderBy: { position: 'asc' },
             },
           },
         }),
       );
+    });
+
+    it('keeps the type condition whatever a client user asks for', async () => {
+      const prisma = makePrisma();
+      prisma.assetLayout.findMany.mockResolvedValue([]);
+      await makeService(prisma).list(CLIENT, { includeArchived: true, q: 'dev' });
+      expect(prisma.assetLayout.findMany.mock.calls[0]![0].where).toMatchObject(SHOWN_TYPE);
+    });
+
+    it('a client user with no company sees no type', async () => {
+      const prisma = makePrisma();
+      prisma.membership.findMany.mockResolvedValue([]);
+      prisma.assetLayout.findMany.mockResolvedValue([]);
+      await makeService(prisma).list(CLIENT);
+      expect(prisma.assetLayout.findMany.mock.calls[0]![0].where.assets.some.companyId).toEqual({ in: [] });
     });
 
     it('does not constrain fields for internal roles', async () => {
@@ -131,10 +162,10 @@ describe('AssetLayoutsService read-path field visibility', () => {
       prisma.assetLayout.findUnique.mockResolvedValue(makeLayoutRow([]));
       await makeService(prisma).get(CLIENT, 'l-1');
       expect(prisma.assetLayout.findUnique).toHaveBeenCalledWith({
-        where: { id: 'l-1' },
+        where: { id: 'l-1', ...SHOWN_TYPE },
         include: {
           fields: {
-            where: { visibleToClients: true },
+            where: { visibleToClients: true, archivedAt: null },
             orderBy: { position: 'asc' },
           },
         },

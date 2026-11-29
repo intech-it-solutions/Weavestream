@@ -1,3 +1,4 @@
+import { isClientReader } from '../client-visibility/client-visibility.js';
 import { ConflictException } from '@nestjs/common';
 import type { AssetField, Prisma, UserRole } from '@prisma/client';
 import { isUniqueConstraintError } from '../prisma/prisma-errors.js';
@@ -333,7 +334,7 @@ export function readableFieldsFor<T extends ProjectableField>(
   role: UserRole,
 ): T[] {
   return fields.filter(
-    (f) => f.archivedAt === null && (role !== 'CLIENT_USER' || f.visibleToClients),
+    (f) => f.archivedAt === null && (!isClientReader(role) || f.visibleToClients),
   );
 }
 
@@ -361,7 +362,7 @@ export function projectVersionSummary(
   role: UserRole,
   nameByUserId: ReadonlyMap<string, string>,
 ) {
-  const client = role === 'CLIENT_USER';
+  const client = isClientReader(role);
   const readable = new Set(readableFieldsFor(fields, role).map((f) => f.id));
   // `name` is a token, not a field: a scrubbed name copy is always visible.
   const redactedReadable = row.redactedFields.some((id) => id === 'name' || readable.has(id));
@@ -416,8 +417,8 @@ export function projectVersionDetail(
   return {
     ...projectVersionSummary(row, fields, role, nameByUserId),
     // The integration link is staff-only: a client reader gets null.
-    externalId: role === 'CLIENT_USER' ? null : row.externalId,
-    externalSource: role === 'CLIENT_USER' ? null : row.externalSource,
+    externalId: isClientReader(role) ? null : row.externalId,
+    externalSource: isClientReader(role) ? null : row.externalSource,
     ...projectVersionState(row, fields, role),
     previous: previous ? projectVersionState(previous, fields, role) : null,
   };

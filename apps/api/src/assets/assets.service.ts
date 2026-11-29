@@ -56,6 +56,12 @@ import {
   sameAssetValue,
   type StoredAssetVersion,
 } from './asset-versions.js';
+import {
+  clientFieldOnly,
+  clientOnly,
+  clientRecordWhere,
+  isClientReader,
+} from '../client-visibility/client-visibility.js';
 import type { AuthedUser } from '../common/current-user.decorator.js';
 import { INTEGRATION_WRITE_ACTOR } from '../common/integration-write-actor.js';
 import { expandMatchValueVariants } from '../integrations/match-resolver.service.js';
@@ -542,7 +548,7 @@ export const EXPORT_EXCLUDED_FIELD_TYPES: ReadonlySet<FieldType> = new Set<Field
 /** Non-archived fields the role may read — the single visibility rule. */
 function fieldsVisibleTo(fields: AssetField[], role: UserRole): AssetField[] {
   return fields.filter(
-    (f) => f.archivedAt === null && (role !== 'CLIENT_USER' || f.visibleToClients),
+    (f) => f.archivedAt === null && (!isClientReader(role) || f.visibleToClients),
   );
 }
 
@@ -795,12 +801,12 @@ export class AssetsService {
       this.serialize(a, a.assetLayout, a.fieldValues, actor.role),
     );
     await this.hydrateFileFields(companyId, serialized);
-    await this.hydrateAssetReferences(companyId, serialized);
+    await this.hydrateAssetReferences(companyId, serialized, actor.role);
     await this.hydrateTagFields(serialized);
     await this.hydrateActors(serialized);
     // Integration metadata is staff-only: a client reader's rows keep the
     // empty defaults and no sync lookup is made.
-    if (actor.role !== 'CLIENT_USER') await this.hydrateSyncMetadata(companyId, serialized);
+    if (!isClientReader(actor.role)) await this.hydrateSyncMetadata(companyId, serialized);
     return {
       items: serialized,
       nextCursor: hasMore ? slice[slice.length - 1]!.id : null,
@@ -831,7 +837,7 @@ export class AssetsService {
     const searchClauses: Prisma.AssetWhereInput[] = [];
     for (const term of terms) {
       const matched = await this.searchIndex.matchAssetIds(companyId, term, {
-        clientVisibleOnly: actor.role === 'CLIENT_USER',
+        clientVisibleOnly: isClientReader(actor.role),
       });
       searchClauses.push({
         OR: [
@@ -843,13 +849,19 @@ export class AssetsService {
 
     const filterClauses = [
       ...searchClauses,
-      ...(await this.resolveFieldFilters(companyId, options.layoutId, options.fieldFilters ?? {})),
+      ...(await this.resolveFieldFilters(
+        actor.role,
+        companyId,
+        options.layoutId,
+        options.fieldFilters ?? {},
+      )),
     ];
 
     if (filterClauses.length > 0) {
       where.AND = filterClauses;
     }
-    return where;
+    // Last, so nothing a caller passed (`includeArchived`) widens it.
+    return { ...where, ...clientOnly(actor.role) };
   }
 
   /**
@@ -921,7 +933,7 @@ export class AssetsService {
 
     let serialized = capped.map((a) => this.serialize(a, layout, a.fieldValues, actor.role));
     await this.hydrateFileFields(companyId, serialized);
-    await this.hydrateAssetReferences(companyId, serialized);
+    await this.hydrateAssetReferences(companyId, serialized, actor.role);
     await this.hydrateTagFields(serialized);
 
     if (options.tagId) {
@@ -1003,11 +1015,12 @@ export class AssetsService {
    * is a perfectly valid answer (e.g. brand new company).
    */
   async countsByLayout(
+    actor: Pick<AuthedUser, 'role'>,
     companyId: string,
   ): Promise<Record<string, number>> {
     const rows = await this.prisma.asset.groupBy({
       by: ['assetLayoutId'],
-      where: { companyId, archivedAt: null },
+      where: { companyId, archivedAt: null, ...clientOnly(actor.role) },
       _count: { _all: true },
     });
     const out: Record<string, number> = {};
@@ -1021,7 +1034,7 @@ export class AssetsService {
     id: string,
   ): Promise<SerializedAsset> {
     const asset = await this.prisma.asset.findFirst({
-      where: { id, companyId },
+      where: { id, companyId, ...clientOnly(actor.role) },
       include: {
         assetLayout: { include: { fields: { orderBy: { position: 'asc' } } } },
         fieldValues: true,
@@ -1031,7 +1044,7 @@ export class AssetsService {
     const serialized = this.serialize(asset, asset.assetLayout, asset.fieldValues, actor.role);
     serialized.isStarred = await this.stars.isStarred(actor.id, 'asset', id);
     await this.hydrateFileFields(companyId, [serialized]);
-    await this.hydrateAssetReferences(companyId, [serialized]);
+    await this.hydrateAssetReferences(companyId, [serialized], actor.role);
     await this.hydrateTagFields([serialized]);
     await this.hydrateActors([serialized]);
     // Sync sources, synced field ids (hidden fields included) and
@@ -1040,7 +1053,7 @@ export class AssetsService {
     // Sections carry MSP-internal posture (admin roles, 2SV, alerts,
     // licences) with no per-row client visibility, so client users never
     // receive them, even on an asset they can read.
-    if (actor.role !== 'CLIENT_USER') {
+    if (!isClientReader(actor.role)) {
       await this.hydrateSyncMetadata(companyId, [serialized]);
       serialized.provenance = await readTargetProvenance(this.prisma, {
         companyId,
@@ -1434,9 +1447,9 @@ export class AssetsService {
   // Version history (migration 0098)
   // --------------------------------------------------------------------
 
-  private async loadVersionContext(companyId: string, id: string) {
+  private async loadVersionContext(actor: Pick<AuthedUser, 'role'>, companyId: string, id: string) {
     const asset = await this.prisma.asset.findFirst({
-      where: { id, companyId },
+      where: { id, companyId, ...clientOnly(actor.role) },
       select: { id: true, assetLayout: { select: { fields: { orderBy: { position: 'asc' } } } } },
     });
     if (!asset) throw new NotFoundException();
@@ -1476,7 +1489,7 @@ export class AssetsService {
     items: Array<ReturnType<typeof projectVersionSummary>>;
     nextCursor: number | null;
   }> {
-    const layoutFields = await this.loadVersionContext(companyId, id);
+    const layoutFields = await this.loadVersionContext(actor, companyId, id);
     const limit = Math.min(Math.max(Math.trunc(page.limit) || 20, 1), 100);
     const rows = await this.prisma.assetVersion.findMany({
       where: {
@@ -1498,7 +1511,7 @@ export class AssetsService {
     });
     const pageRows = rows.slice(0, limit);
     const nameById =
-      actor.role === 'CLIENT_USER'
+      isClientReader(actor.role)
         ? new Map<string, string>()
         : await this.versionAuthorNames(pageRows.map((r) => r.changedBy));
     return {
@@ -1527,9 +1540,10 @@ export class AssetsService {
     if (!Number.isInteger(version) || version < 1 || version > 2_147_483_647) {
       throw new NotFoundException('version not found');
     }
-    // The versions first, the field visibility after: a field hidden while
-    // this request runs is then hidden for every value it returns, including
-    // a value saved after the change. (Both reads are scoped to the company.)
+    // The versions first, the visibility after: a field or an asset hidden
+    // while this request runs is then hidden for every value it returns,
+    // including a value saved after the change. (Every read is scoped to the
+    // company.)
     const row = await this.prisma.assetVersion.findFirst({
       where: { assetId: id, companyId, version },
     });
@@ -1540,10 +1554,10 @@ export class AssetsService {
           where: { assetId: id, companyId, version: version - 1 },
         })
       : null;
-    const layoutFields = await this.loadVersionContext(companyId, id);
+    const layoutFields = await this.loadVersionContext(actor, companyId, id);
     if (!row) throw new NotFoundException('version not found');
     const nameById =
-      actor.role === 'CLIENT_USER'
+      isClientReader(actor.role)
         ? new Map<string, string>()
         : await this.versionAuthorNames([row.changedBy]);
     return projectVersionDetail(
@@ -1578,7 +1592,7 @@ export class AssetsService {
     if (input.fieldId === undefined && input.version === undefined) {
       throw new BadRequestException('Provide fieldId, version, or both.');
     }
-    const layoutFields = await this.loadVersionContext(companyId, id);
+    const layoutFields = await this.loadVersionContext(actor, companyId, id);
     // Retired fields stay in the layout (archived), which is exactly when an
     // operator needs to scrub them; an id that is not on this layout is a typo.
     if (input.fieldId !== undefined && !layoutFields.some((f) => f.id === input.fieldId)) {
@@ -3567,7 +3581,7 @@ export class AssetsService {
     mode: 'write' | 'update',
   ): Record<string, unknown> {
     // CLIENT_* must not write to invisible fields — reject as unknown slug.
-    if (role === 'CLIENT_USER') {
+    if (isClientReader(role)) {
       for (const slug of Object.keys(incoming)) {
         const field = layout.fields.find((f) => f.slug === slug && f.archivedAt === null);
         if (!field) continue;
@@ -3942,11 +3956,14 @@ export class AssetsService {
    * - DROPDOWN stores the choice slug, but people type the label they
    *   see, so a label resolves to its slug.
    *
+   * A client user sees a hidden field's slug as unknown.
+   *
    * The match runs as raw SQL because Prisma's JSON filters have no
    * case-insensitive mode. It is scoped to `companyId` in the WHERE
    * clause and every value is a bound parameter.
    */
   private async resolveFieldFilters(
+    role: UserRole,
     companyId: string,
     layoutId: string | undefined,
     fieldFilters: Record<string, string>,
@@ -3959,6 +3976,12 @@ export class AssetsService {
         ...(layoutId ? { assetLayoutId: layoutId } : {}),
         slug: { in: slugs },
         archivedAt: null,
+        // A client user filters only on fields they can see, on types they
+        // can see an asset of; any other slug is unknown to them.
+        ...clientFieldOnly(role),
+        ...(isClientReader(role)
+          ? { assetLayout: { assets: { some: { companyId, ...clientRecordWhere() } } } }
+          : {}),
       },
     });
 
@@ -4104,6 +4127,7 @@ export class AssetsService {
   private async hydrateAssetReferences(
     companyId: string,
     assets: SerializedAsset[],
+    role: UserRole,
   ): Promise<void> {
     const ids = new Set<string>();
     for (const asset of assets) {
@@ -4119,10 +4143,11 @@ export class AssetsService {
     if (ids.size === 0) return;
 
     const rows = await this.prisma.asset.findMany({
-      where: { companyId, id: { in: Array.from(ids) } },
+      where: { companyId, id: { in: Array.from(ids) }, ...clientOnly(role) },
       select: { id: true, name: true, archivedAt: true },
     });
     const byId = new Map(rows.map((r) => [r.id, r]));
+    const client = isClientReader(role);
     for (const asset of assets) {
       for (const f of asset.fields) {
         if (f.fieldType !== 'ASSET_REFERENCE') continue;
@@ -4132,6 +4157,11 @@ export class AssetsService {
           if (typeof v !== 'string' || v.length === 0) continue;
           const hit = byId.get(v);
           if (hit) asset.references[v] = hit;
+        }
+        // A client user is not told that an asset they cannot see is linked.
+        if (client && value != null) {
+          const kept = list.filter((v) => typeof v === 'string' && byId.has(v));
+          asset.fieldValues[f.slug] = Array.isArray(value) ? kept : (kept[0] ?? null);
         }
       }
     }
@@ -4300,7 +4330,7 @@ export class AssetsService {
   ): SerializedAsset {
     // Integration identity and staff ids are staff-only; the keys stay
     // present as null so client types hold.
-    const staff = role !== 'CLIENT_USER';
+    const staff = !isClientReader(role);
     const visibleFields = fieldsVisibleTo(layout.fields, role);
     const fieldById = new Map(visibleFields.map((f) => [f.id, f]));
     const fieldValues: Record<string, unknown> = {};

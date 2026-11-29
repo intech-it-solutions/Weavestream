@@ -156,9 +156,10 @@ export class AssetsController {
   @ClientAllowed()
   @RequirePermission('asset.read', { companyIdFrom: 'params.companyId' })
   async countsByLayout(
+    @CurrentUser() actor: AuthedUser,
     @Param('companyId', new ParseUUIDPipe()) companyId: string,
   ) {
-    return this.assets.countsByLayout(companyId);
+    return this.assets.countsByLayout(actor, companyId);
   }
 
   /**

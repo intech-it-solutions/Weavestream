@@ -37,14 +37,14 @@ export function clientRecordWhere() {
  */
 export function clientOnly(
   role: string | null | undefined,
-): ReturnType<typeof clientRecordWhere> | Record<string, never> {
+): Partial<ReturnType<typeof clientRecordWhere>> {
   return isClientReader(role) ? clientRecordWhere() : {};
 }
 
 /** Asset fields a client user may see inside a shown asset. */
 export function clientFieldOnly(
   role: string | null | undefined,
-): { visibleToClients: true; archivedAt: null } | Record<string, never> {
+): { visibleToClients?: true; archivedAt?: null } {
   return isClientReader(role) ? { visibleToClients: true, archivedAt: null } : {};
 }
 
