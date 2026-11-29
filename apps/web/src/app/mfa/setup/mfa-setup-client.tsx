@@ -3,7 +3,6 @@
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { apiFetch } from '../../../lib/api';
-import { problemMessage } from '@weavestream/shared';
 import { copyToClipboard } from '@weavestream/shared/browser';
 import {
   BackupCodeList,
