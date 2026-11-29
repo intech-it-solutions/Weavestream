@@ -793,7 +793,7 @@ export class PasswordsService {
       const fresh = await tx.password.findFirstOrThrow({ where: { id, companyId } });
       if (changedFields.length > 0) {
         const maxVersion = await tx.passwordVersion.aggregate({
-          where: { passwordId: id },
+          where: { passwordId: id, companyId },
           _max: { version: true },
         });
         const nextVersion = (maxVersion._max.version ?? 0) + 1;

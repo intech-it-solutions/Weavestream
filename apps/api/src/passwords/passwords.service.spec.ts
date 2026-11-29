@@ -11,6 +11,8 @@ import type {
   Prisma,
   TotpAlgo,
 } from '@prisma/client';
+import type { TenantContext } from '@weavestream/shared';
+import { assertTenantScope } from '../prisma/tenant-scoped-models.js';
 import { PasswordsService } from './passwords.service.js';
 import { computePasswordStrength } from './password-strength.js';
 import { passwordVaultAad } from '../crypto/secret-encryption.service.js';
@@ -1313,6 +1315,20 @@ describe('PasswordsService — staff names are not served to CLIENT_USER (M4)', 
 });
 
 describe('PasswordsService — update flags only real changes', () => {
+  it('numbers the new version with a query the tenant rule accepts', async () => {
+    const { svc, prisma, versions } = makeStubs({ passwords: [passwordRow({ id: 'pwd-a' })] });
+    const aggregate = jest.spyOn(prisma.passwordVersion, 'aggregate');
+    await svc.update(OPERATOR, 'co-1', 'pwd-a', { username: 'new@acme.test' }, META);
+    expect(versions).toHaveLength(1);
+    expect(aggregate).toHaveBeenCalledTimes(1);
+    const ctx = {
+      userId: OPERATOR.id, role: OPERATOR.role, email: OPERATOR.email,
+      allowedCompanyIds: ['co-1'], isSuperAdmin: false, globalAccess: null, requestId: 'spec',
+    } as unknown as TenantContext;
+    const args = aggregate.mock.calls[0]![0] as unknown as Record<string, unknown>;
+    expect(() => assertTenantScope({ model: 'PasswordVersion', action: 'aggregate', args }, ctx)).not.toThrow();
+  });
+
   it('does not flag notes/password/totp that are re-sent unchanged', async () => {
     const { svc, versions } = makeStubs({
       passwords: [
