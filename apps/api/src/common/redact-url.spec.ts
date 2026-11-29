@@ -1,4 +1,4 @@
-import { pathOnly, redactUrl, UNPARSABLE_URL } from './redact-url.js';
+import { pathOnly, redactUrl, redactUrlsInText, UNPARSABLE_URL } from './redact-url.js';
 
 describe('redactUrl', () => {
   it('drops a query string carrying a token, keeping scheme/host/path', () => {
@@ -68,5 +68,27 @@ describe('pathOnly (access log URL)', () => {
   it('keeps a path without a query and passes undefined through', () => {
     expect(pathOnly('/v1/health')).toBe('/v1/health');
     expect(pathOnly(undefined)).toBeUndefined();
+  });
+});
+
+describe('redactUrlsInText: cost', () => {
+  const fill = (unit: string) => unit.repeat(Math.ceil((64 * 1024) / unit.length));
+
+  it.each<[string, string]>([
+    ['punctuation inside a URL', `https://x.example/${fill('.')}a`],
+    ['mixed punctuation inside a URL', `https://x.example/${fill(').,;:!?]}')}a`],
+    ['trailing punctuation', `https://x.example/a${fill('.')}`],
+    ['slashes', `https://${fill('/')}a`],
+    ['scheme repeats', fill('https://')],
+  ])('handles 64 KB of %s in linear time', (_name, text) => {
+    const started = performance.now();
+    redactUrlsInText(text);
+    expect(performance.now() - started).toBeLessThan(500);
+  });
+
+  it('keeps prose punctuation after the URL', () => {
+    expect(redactUrlsInText('see (https://u:p@x.example/a?k=1).')).toBe('see (https://x.example/a).');
+    expect(redactUrlsInText('https://x.example/a!?]}')).toBe('https://x.example/a!?]}');
+    expect(redactUrlsInText('https://...')).toBe('[redacted-unparsable-url]...');
   });
 });

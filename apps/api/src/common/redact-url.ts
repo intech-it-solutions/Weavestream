@@ -39,9 +39,18 @@ export function redactUrl(url: string): string {
 // punctuation that belongs to the surrounding prose rather than the URL.
 const URL_IN_TEXT = /https?:\/\/[^\s'"]+/gi;
 
+const TRAILING_PUNCTUATION = new Set(').,;:!?]}');
+
+/** Character scan: an unanchored `[...]+$` is quadratic on a punctuation run. */
+function trimTrailingPunctuation(s: string): string {
+  let end = s.length;
+  while (end > 0 && TRAILING_PUNCTUATION.has(s[end - 1]!)) end -= 1;
+  return s.slice(0, end);
+}
+
 export function redactUrlsInText(text: string): string {
   return text.replace(URL_IN_TEXT, (match) => {
-    const core = match.replace(/[).,;:!?\]}]+$/, '');
+    const core = trimTrailingPunctuation(match);
     const trailing = match.slice(core.length);
     return redactUrl(core) + trailing;
   });

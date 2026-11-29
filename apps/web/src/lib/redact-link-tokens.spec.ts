@@ -34,3 +34,24 @@ describe('redactLinkTokens', () => {
     }
   });
 });
+
+describe('redactLinkTokens: cost', () => {
+  const fill = (unit: string) => unit.repeat(Math.ceil((64 * 1024) / unit.length));
+
+  it.each<[string, string]>([
+    ['slashes', fill('/')],
+    ['slashes after a prefix', `/auth${fill('/')}x`],
+    ['/auth// repeats', fill('/auth//')],
+    ['/auth/invite repeats', fill('/auth/invite')],
+    ['/public// repeats', fill('/public//')],
+    ['/public/password-links repeats', fill('/public/password-links')],
+    ['kept sub-route repeats', fill('/public/password-links/lookup/')],
+    ['/setup repeats', fill('/setup')],
+    ['//setup repeats', fill('//setup//')],
+    ['percent-encoded', fill('%2Fauth%2F%2F')],
+  ])('handles 64 KB of %s in linear time', (_name, text) => {
+    const started = performance.now();
+    redactLinkTokens(text);
+    expect(performance.now() - started).toBeLessThan(500);
+  });
+});
