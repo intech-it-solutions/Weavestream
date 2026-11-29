@@ -62,6 +62,22 @@ describe('AssetsService.linkFileFieldUploadsToAsset', () => {
     } as never;
   }
 
+  it('clears the own client flag of a file put into a field, so history is never what hides it', async () => {
+    const { service, updateMany, tx } = makeService();
+    await (
+      service as unknown as {
+        linkFileFieldUploadsToAsset: (...a: unknown[]) => Promise<void>;
+      }
+    ).linkFileFieldUploadsToAsset(tx, 'c-1', 'asset-1', { fields: [fileField('photo')] }, {
+      photo: [{ uploadId: 'u-1', filename: 'a.png', mimeType: 'image/png', sizeBytes: 1 }],
+    });
+    // Whatever asset the file is already attached to.
+    expect(updateMany).toHaveBeenCalledWith({
+      where: { id: { in: ['u-1'] }, companyId: 'c-1', visibleToClients: true },
+      data: { visibleToClients: false },
+    });
+  });
+
   it('patches every FILE-field upload id with the asset id', async () => {
     const { service, updateMany, tx } = makeService();
     const layout = {
@@ -90,7 +106,8 @@ describe('AssetsService.linkFileFieldUploadsToAsset', () => {
       }
     ).linkFileFieldUploadsToAsset(tx, 'c1', 'asset-1', layout, values);
 
-    expect(updateMany).toHaveBeenCalledTimes(1);
+    // The link, then the own flag cleared.
+    expect(updateMany).toHaveBeenCalledTimes(2);
     const call = updateMany.mock.calls[0][0] as {
       where: {
         id: { in: string[] };
@@ -151,7 +168,8 @@ describe('AssetsService.linkFileFieldUploadsToAsset', () => {
       }
     ).linkFileFieldUploadsToAsset(tx, 'c1', 'asset-1', layout, values);
 
-    expect(updateMany).toHaveBeenCalledTimes(1);
+    // The link, then the own flag cleared.
+    expect(updateMany).toHaveBeenCalledTimes(2);
     const call = updateMany.mock.calls[0][0] as { where: { id: { in: string[] } } };
     expect(call.where.id.in).toEqual(['u-real']);
   });

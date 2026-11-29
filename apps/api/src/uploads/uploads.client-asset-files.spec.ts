@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { NotFoundException } from '@nestjs/common';
 import { Prisma, type Upload } from '@prisma/client';
 import { clientReadableUploadSql } from './client-upload-visibility.js';
@@ -588,6 +590,44 @@ describe('UploadsService.withheldByFields (asset copy)', () => {
     expect(await ask(service, [])).toEqual(new Set());
     expect(fieldQuery).not.toHaveBeenCalled();
     expect(historyQuery).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * History rows can be redacted, pruned by retention or dropped by the
+ * per-asset cap. None of that may make a file removed from a hidden field
+ * readable: what keeps it closed is its own flag, not the history.
+ */
+describe('a file removed from a hidden field, after its history is gone', () => {
+  const noHistory: HistoryRow[] = [];
+
+  it('stays closed on every read path', async () => {
+    const { service } = build([upload({ id: 'u1' })], [], noHistory);
+    await expect(service.get(CO, 'u1', clientActor)).rejects.toBeInstanceOf(NotFoundException);
+    await expect(service.download(CO, 'u1', { actor: clientActor })).rejects.toBeInstanceOf(NotFoundException);
+    await expect(service.thumbnailUrl(CO, 'u1', clientActor)).rejects.toBeInstanceOf(NotFoundException);
+    await expect(service.openImageStream(CO, 'u1', 'original', clientActor)).rejects.toBeInstanceOf(NotFoundException);
+    expect((await service.listPhotos(CO, { actor: clientActor })).items).toEqual([]);
+    const panel = await service.listAttachments(CO, {
+      attachedToType: 'asset', attachedToId: 'asset-1', actor: clientActor,
+    });
+    expect(panel).toEqual({ items: [], nextCursor: null });
+  });
+
+  it('is closed in the SQL form too: without the own flag, history is not what decides', () => {
+    const { sql } = Prisma.sql`${clientReadableUploadSql('u')}`;
+    expect(sql).toMatch(
+      /ELSE u\.attached_to_id IS NOT NULL AND u\.visible_to_clients = TRUE AND NOT EXISTS \(\s+SELECT 1 FROM asset_versions/,
+    );
+  });
+
+  it('holds for files from before migration 0104: the column starts false and nothing sets it', () => {
+    const sql = readFileSync(
+      join(__dirname, '../../../../packages/db/prisma/migrations/0104_client_default_deny/migration.sql'),
+      'utf8',
+    );
+    expect(sql).toContain('ALTER TABLE "uploads" ADD COLUMN "visible_to_clients" BOOLEAN NOT NULL DEFAULT false;');
+    expect(sql).not.toMatch(/UPDATE\s+"uploads"/i);
   });
 });
 

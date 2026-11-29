@@ -3957,6 +3957,14 @@ export class AssetsService {
       },
       data: { attachedToId: assetId },
     });
+    // A file in a field follows the field from here on. Its own flag (for
+    // panel attachments) must not outlive that: once the file is taken out of
+    // a hidden field only version history would still say so, and history is
+    // redacted, pruned and capped.
+    await tx.upload.updateMany({
+      where: { id: { in: Array.from(ids) }, companyId, visibleToClients: true },
+      data: { visibleToClients: false },
+    });
   }
 
   /**
