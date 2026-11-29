@@ -4,7 +4,7 @@ import type { Request } from 'express';
 import { isProgrammatic, type AuthedUser } from '../common/current-user.decorator.js';
 import { IS_PUBLIC_KEY } from '../common/public.decorator.js';
 import { CLIENT_ALLOWED_KEY } from './client-allowed.decorator.js';
-import { isStaffRole } from './staff-role.js';
+import { isInternalRole } from './internal-role.js';
 
 /**
  * What a client user is refused with. Deliberately says nothing about the
@@ -33,7 +33,7 @@ export class ClientAccessGuard implements CanActivate {
     if (isPublic) return true;
 
     const user = ctx.switchToHttp().getRequest<Request & { user?: AuthedUser }>().user;
-    if (isStaffRole(user?.role)) return true;
+    if (isInternalRole(user?.role)) return true;
 
     if (
       user?.role === 'CLIENT_USER' &&

@@ -12,6 +12,7 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import { runInCompanyScope } from '../prisma/company-scope.js';
 import { AuditLogService } from '../audit/audit.service.js';
 import { MembershipCacheService } from '../cache/membership-cache.service.js';
+import { clientCompanyWhere, isClientReader } from '../client-visibility/client-visibility.js';
 import { allowedCompanyIds } from '../rbac/permission.service.js';
 import type { AuthedUser } from '../common/current-user.decorator.js';
 
@@ -75,6 +76,8 @@ const COMPANY_LIST_SELECT = {
   createdAt: true,
   updatedAt: true,
   type: true,
+  portalEnabled: true,
+  clientContactVisible: true,
   city: true,
   region: true,
   country: true,
@@ -93,6 +96,15 @@ const COMPANY_LIST_SELECT = {
   },
   _count: { select: { memberships: { where: { revokedAt: null } } } },
 } as const;
+
+/** What a client reader gets in place of company facts they may not see. */
+const CLIENT_COMPANY_BLANKS = {
+  notes: null,
+  memberCount: 0,
+  type: 'CLIENT' as const,
+  createdAt: new Date(0),
+  updatedAt: new Date(0),
+};
 
 /** Upper bound for `listChildren` — see the method. */
 const CHILDREN_LIST_LIMIT = 500;
@@ -134,6 +146,7 @@ export class CompaniesService {
 
   async list(actor: AuthedUser, options: CompanyListOptions = {}) {
     const limit = Math.min(Math.max(options.limit ?? 50, 1), 200);
+    const client = isClientReader(actor.role);
     const where: Record<string, unknown> = {};
     if (!options.includeArchived) {
       where.archivedAt = null;
@@ -167,12 +180,14 @@ export class CompaniesService {
       if (allowed.length === 0) return { items: [], nextCursor: null };
       where.id = { in: allowed };
     }
+    if (client) Object.assign(where, clientCompanyWhere());
 
     // Phase 9b.3: sort by `updatedAt desc` when the caller asks — used
     // by the operator home "Recent companies" widget. Default ordering
     // remains alphabetical so the main companies list stays scannable.
     const orderBy =
-      options.sort === 'updatedAt'
+      // Not for a client reader: the order would tell them who was edited when.
+      options.sort === 'updatedAt' && !client
         ? ({ updatedAt: options.order === 'asc' ? 'asc' : 'desc' } as const)
         : ({ name: 'asc' } as const);
 
@@ -193,28 +208,40 @@ export class CompaniesService {
       slice.map((c) => c.id),
     );
 
-    // M4: staff-only text is not served to client users; keys stay
-    // present as null so client types hold.
-    const staff = actor.role !== 'CLIENT_USER';
+    // A client reader gets the name and logo; the other keys stay present
+    // and empty so client types hold.
     const resolved = await Promise.all(
-      slice.map(async (c) => ({
-        id: c.id,
-        name: c.name,
-        slug: c.slug,
-        notes: staff ? c.notes : null,
-        archivedAt: c.archivedAt,
-        createdAt: c.createdAt,
-        updatedAt: c.updatedAt,
-        memberCount: c._count.memberships,
-        type: c.type,
-        city: c.city,
-        region: c.region,
-        country: c.country,
-        website: c.website,
-        logoUploadId: c.logoUploadId,
-        logo: await this.resolveLogo(c.logoUpload),
-        isStarred: starredIds.has(c.id),
-      })),
+      slice.map(async (c) => {
+        const logo = await this.resolveLogo(c.logoUpload);
+        const row = {
+          id: c.id,
+          name: c.name,
+          slug: c.slug,
+          notes: c.notes,
+          archivedAt: c.archivedAt,
+          createdAt: c.createdAt,
+          updatedAt: c.updatedAt,
+          memberCount: c._count.memberships,
+          type: c.type,
+          city: c.city,
+          region: c.region,
+          country: c.country,
+          website: c.website,
+          logoUploadId: c.logoUploadId,
+          logo,
+          isStarred: starredIds.has(c.id),
+        };
+        if (!client) return row;
+        const contact = c.clientContactVisible;
+        return {
+          ...row,
+          ...CLIENT_COMPANY_BLANKS,
+          city: contact ? c.city : null,
+          region: contact ? c.region : null,
+          country: contact ? c.country : null,
+          website: contact ? c.website : null,
+        };
+      }),
     );
 
     return {
@@ -241,56 +268,61 @@ export class CompaniesService {
       select: COMPANY_DETAIL_SELECT,
     });
     if (!company) throw new NotFoundException();
+    const client = isClientReader(actor.role);
+    if (client && (!company.portalEnabled || company.archivedAt !== null)) {
+      throw new NotFoundException();
+    }
     // The PermissionGuard on `company.read` already verified the
     // caller has FULL or READONLY effective access via membership or
     // operator globalAccess, so we don't repeat that check here.
 
     const [logo, childrenCount, star] = await Promise.all([
       this.resolveLogo(company.logoUpload),
-      this.prisma.company.count({ where: { parentCompanyId: id } }),
+      client ? 0 : this.prisma.company.count({ where: { parentCompanyId: id } }),
       this.prisma.starredCompany.findUnique({
         where: { userId_companyId: { userId: actor.id, companyId: id } },
         select: { createdAt: true },
       }),
     ]);
 
-    // M4: notes, quick notes, the sticky note and the creator's id are
-    // staff-only. Contact and address fields stay for every reader.
-    const staff = actor.role !== 'CLIENT_USER';
+    // A client reader gets the name and logo only, plus the contact and
+    // address details when the company's own switch says so.
+    const contact = !client || company.clientContactVisible;
+    const staff = !client;
     return {
       id: company.id,
       name: company.name,
       slug: company.slug,
       notes: staff ? company.notes : null,
       archivedAt: company.archivedAt,
-      createdAt: company.createdAt,
-      updatedAt: company.updatedAt,
+      createdAt: staff ? company.createdAt : CLIENT_COMPANY_BLANKS.createdAt,
+      updatedAt: staff ? company.updatedAt : CLIENT_COMPANY_BLANKS.updatedAt,
       createdBy: staff ? company.createdBy : null,
-      memberCount: company._count.memberships,
+      memberCount: staff ? company._count.memberships : 0,
       isStarred: !!star,
 
-      type: company.type,
+      type: staff ? company.type : CLIENT_COMPANY_BLANKS.type,
       quickNotes: staff ? company.quickNotes : null,
-      parentCompanyId: company.parentCompanyId,
-      parent: company.parent,
+      parentCompanyId: staff ? company.parentCompanyId : null,
+      parent: staff ? company.parent : null,
       childrenCount,
 
-      contactName: company.contactName,
-      contactTitle: company.contactTitle,
-      contactEmail: company.contactEmail,
-      contactPhone: company.contactPhone,
+      contactName: contact ? company.contactName : null,
+      contactTitle: contact ? company.contactTitle : null,
+      contactEmail: contact ? company.contactEmail : null,
+      contactPhone: contact ? company.contactPhone : null,
 
-      generalEmail: company.generalEmail,
-      phone: company.phone,
-      fax: company.fax,
-      website: company.website,
+      generalEmail: contact ? company.generalEmail : null,
+      phone: contact ? company.phone : null,
+      fax: contact ? company.fax : null,
+      website: contact ? company.website : null,
 
-      addressLine1: company.addressLine1,
-      addressLine2: company.addressLine2,
-      city: company.city,
-      region: company.region,
-      postalCode: company.postalCode,
-      country: company.country,
+      addressLine1: contact ? company.addressLine1 : null,
+      addressLine2: contact ? company.addressLine2 : null,
+      city: contact ? company.city : null,
+      region: contact ? company.region : null,
+      postalCode: contact ? company.postalCode : null,
+      country: contact ? company.country : null,
 
       stickyNoteText: staff ? company.stickyNoteText : null,
       stickyNoteSeverity: staff ? company.stickyNoteSeverity : null,
@@ -314,7 +346,9 @@ export class CompaniesService {
    * client compares `items.length` with the count to say when the list
    * is truncated.
    */
-  async listChildren(id: string) {
+  async listChildren(id: string, actor: Pick<AuthedUser, 'role'>) {
+    // Related companies are closed to client users.
+    if (isClientReader(actor.role)) throw new NotFoundException();
     const items = await this.prisma.company.findMany({
       where: { parentCompanyId: id },
       select: { id: true, name: true, slug: true, archivedAt: true },

@@ -174,7 +174,7 @@ export class AuthController {
   @Get('me')
   @ClientAllowed()
   async me(@CurrentUser() user: AuthedUser) {
-    return this.auth.me(user.id);
+    return this.auth.me(user);
   }
 
   @Public()

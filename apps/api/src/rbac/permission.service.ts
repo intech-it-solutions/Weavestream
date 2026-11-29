@@ -10,6 +10,7 @@ import {
 import { PrismaService } from '../prisma/prisma.service.js';
 import { MembershipCacheService } from '../cache/membership-cache.service.js';
 import { isProgrammatic } from '../common/current-user.decorator.js';
+import { clientCompanyWhere, isClientReader } from '../client-visibility/client-visibility.js';
 import { PERMISSIONS, type Action } from './permissions.js';
 
 export interface MembershipSnapshot {
@@ -121,7 +122,9 @@ export class PermissionService {
     // elevated operator can manage any company's roster / read any
     // company's audit, mirroring SUPER_ADMIN.
     if (rule.requiredCapability) {
-      if (!user.platformCapabilities.includes(rule.requiredCapability)) {
+      // Capabilities belong to operators; a stored one on a client user, or on
+      // a role not known here, gives nothing.
+      if (isClientReader(user.role) || !user.platformCapabilities.includes(rule.requiredCapability)) {
         return {
           allowed: false,
           reason: `missing capability ${rule.requiredCapability} for ${action}`,
@@ -161,7 +164,16 @@ export class PermissionService {
       fresh: isProgrammatic(user),
     });
     const effective = resolveEffectiveAccess(user, memberships, companyId);
-    return decideFromEffective(action, rule, user.role, effective);
+    const decision = decideFromEffective(action, rule, user.role, effective);
+    if (!decision.allowed || !isClientReader(user.role)) return decision;
+
+    // Client portal switch. Read from the database every time, so turning it
+    // off (or archiving the company) applies to the next request.
+    const open = await this.prisma.company.findFirst({
+      where: { id: companyId, ...clientCompanyWhere() },
+      select: { id: true },
+    });
+    return open ? decision : { allowed: false, reason: `no portal for ${user.role}` };
   }
 
   /**
@@ -181,7 +193,7 @@ export class PermissionService {
     if (!rule) return { allowed: false, reason: `unknown action ${action as string}` };
 
     if (rule.requiredCapability) {
-      if (!user.platformCapabilities.includes(rule.requiredCapability)) {
+      if (isClientReader(user.role) || !user.platformCapabilities.includes(rule.requiredCapability)) {
         return {
           allowed: false,
           reason: `missing capability ${rule.requiredCapability} for ${action}`,
@@ -224,7 +236,8 @@ export class PermissionService {
  *    - 'NONE'               — explicitly no access (operator with
  *                             globalAccess=NONE and no membership)
  *    - null                 — caller is a CONTRACTOR or CLIENT_USER
- *                             without an active membership; treated
+ *                             without an active membership, or has a
+ *                             role not known here; treated
  *                             as DENY at the rule layer.
  */
 export function resolveEffectiveAccess(
@@ -236,7 +249,11 @@ export function resolveEffectiveAccess(
   const membership = memberships.find(
     (m) => m.companyId === companyId && isActiveMembership(m, now),
   );
-  if (membership) return membership.role;
+  if (membership) {
+    if (user.role === 'CLIENT_USER') return 'READONLY'; // whatever the row says
+    if (isClientReader(user.role)) return null; // unknown role
+    return membership.role;
+  }
 
   if (user.role === 'OPERATOR') {
     return user.globalAccess ?? 'NONE';
@@ -311,6 +328,8 @@ export async function allowedCompanyIds(
       userId: actor.id,
       revokedAt: null,
       OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
+      // A company whose portal is off is not named to a client user at all.
+      ...(isClientReader(actor.role) ? { company: clientCompanyWhere() } : {}),
     },
     select: { companyId: true },
   });

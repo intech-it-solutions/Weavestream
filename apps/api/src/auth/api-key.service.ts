@@ -12,7 +12,7 @@ import type { ApiKey, Prisma } from '@prisma/client';
 import type { CreateApiKeyInput } from '@weavestream/shared';
 import type { AuthedUser } from '../common/current-user.decorator.js';
 import type { RequestMeta } from '../common/request-meta.js';
-import { isStaffRole } from '../rbac/staff-role.js';
+import { isInternalRole } from '../rbac/internal-role.js';
 import {
   assertDelegationAllowed,
   lockUserForDelegatedMint,
@@ -244,7 +244,7 @@ export class ApiKeyService {
    */
   async create(actor: AuthedUser, dto: CreateApiKeyInput, meta: RequestMeta) {
     // `ClientAccessGuard` refuses every client user's key, so none is minted.
-    if (!isStaffRole(actor.role)) {
+    if (!isInternalRole(actor.role)) {
       throw new ForbiddenException('API keys are not available for this account.');
     }
     // A key minted while the switch is off would be dead on arrival, and the

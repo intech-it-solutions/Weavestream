@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException } from '@nestjs/common';
+import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { CompaniesService } from './companies.service.js';
 import {
   getTenantContext,
@@ -303,7 +303,7 @@ describe('CompaniesService parent hierarchy', () => {
       makeCache() as never,
     );
 
-    await expect(svc.listChildren('a')).resolves.toEqual({ items: [child] });
+    await expect(svc.listChildren('a', ACTOR)).resolves.toEqual({ items: [child] });
     expect(prisma.company.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { parentCompanyId: 'a' },
@@ -575,29 +575,56 @@ describe('CompaniesService staff-only fields (M4)', () => {
       Promise.resolve({ ...row, _count: { memberships: 1 }, logoUpload: null, parent: null }),
     );
     const svc = new CompaniesService(prisma as never, makeAudit() as never, makeCache() as never);
-    return { svc };
+    return { svc, prisma };
   }
 
-  it('get: a client reader gets null staff fields and keeps contact and address', async () => {
-    const { svc } = setup();
-    const out = await svc.get(CLIENT, 'c-1');
-    expect(out).toMatchObject({
-      notes: null,
-      quickNotes: null,
-      stickyNoteText: null,
-      stickyNoteSeverity: null,
-      createdBy: null,
+  it('get: a client reader gets the name and logo only', async () => {
+    const { svc } = setup({ portalEnabled: true, clientContactVisible: false });
+    const out = (await svc.get(CLIENT, 'c-1')) as Record<string, unknown>;
+    expect(out).toMatchObject({ id: 'c-1', name: 'Acme', memberCount: 0, childrenCount: 0, parent: null });
+    for (const key of [
+      'notes', 'quickNotes', 'stickyNoteText', 'stickyNoteSeverity', 'createdBy', 'parentCompanyId',
+      'contactName', 'contactTitle', 'contactEmail', 'contactPhone', 'generalEmail', 'phone', 'fax',
+      'website', 'addressLine1', 'addressLine2', 'city', 'region', 'postalCode', 'country',
+    ]) {
+      expect([key, out[key]]).toEqual([key, null]);
+    }
+  });
+
+  it('get: the contact switch adds the contact details, and nothing else', async () => {
+    const { svc } = setup({ portalEnabled: true, clientContactVisible: true });
+    expect(await svc.get(CLIENT, 'c-1')).toMatchObject({
       contactName: 'Pat Contact',
       contactEmail: 'pat@client.example',
       addressLine1: '1 High Street',
       city: 'Leeds',
+      notes: null,
+      quickNotes: null,
+      createdBy: null,
+      parent: null,
+      memberCount: 0,
     });
   });
 
-  it('list: a client reader gets null notes', async () => {
-    const { svc } = setup();
-    const { items } = await svc.list(CLIENT);
-    expect(items[0]).toMatchObject({ name: 'Acme', city: 'Leeds', notes: null });
+  it('get: a company with the portal off does not exist for a client reader', async () => {
+    const { svc } = setup({ portalEnabled: false });
+    await expect(svc.get(CLIENT, 'c-1')).rejects.toBeInstanceOf(NotFoundException);
+    const archived = setup({ portalEnabled: true, archivedAt: new Date() });
+    await expect(archived.svc.get(CLIENT, 'c-1')).rejects.toBeInstanceOf(NotFoundException);
+  });
+
+  it('list: a client reader gets names only, from companies with the portal on', async () => {
+    const { svc, prisma } = setup({ portalEnabled: true });
+    const { items } = await svc.list(CLIENT, { includeArchived: true, sort: 'updatedAt' });
+    expect(items[0]).toMatchObject({ name: 'Acme', city: null, website: null, notes: null, memberCount: 0 });
+    const query = prisma.company.findMany.mock.calls[0]![0] as { where: object; orderBy: object };
+    expect(query.where).toMatchObject({ portalEnabled: true, archivedAt: null });
+    expect(query.orderBy).toEqual({ name: 'asc' });
+  });
+
+  it('children: refused to a client reader', async () => {
+    const { svc } = setup({ portalEnabled: true });
+    await expect(svc.listChildren('c-1', CLIENT)).rejects.toBeInstanceOf(NotFoundException);
   });
 
   it('staff responses are unchanged', async () => {

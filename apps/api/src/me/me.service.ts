@@ -29,6 +29,7 @@ import {
   themeFromDb,
   themeToDb,
 } from '../auth/ui-preferences.mapping.js';
+import { clientCompanyWhere, isClientReader } from '../client-visibility/client-visibility.js';
 import type { AuthedUser } from '../common/current-user.decorator.js';
 
 @Injectable()
@@ -42,9 +43,9 @@ export class MeService {
     private readonly apiKeys: ApiKeyService,
   ) {}
 
-  async profile(userId: string) {
+  async profile(actor: Pick<AuthedUser, 'id' | 'role'>) {
     const user = await this.prisma.user.findUnique({
-      where: { id: userId },
+      where: { id: actor.id },
       select: {
         id: true,
         email: true,
@@ -65,7 +66,10 @@ export class MeService {
         createdAt: true,
         lastLoginAt: true,
         memberships: {
-          where: { revokedAt: null },
+          where: {
+            revokedAt: null,
+            ...(isClientReader(actor.role) ? { company: clientCompanyWhere() } : {}),
+          },
           select: {
             id: true,
             role: true,

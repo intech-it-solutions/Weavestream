@@ -88,6 +88,8 @@ function expected(
   const rule = PERMISSIONS[action];
 
   if (rule.requiredCapability) {
+    // A client user holds no capability, whatever is stored.
+    if (user.role === 'CLIENT_USER') return false;
     if (!user.platformCapabilities.includes(rule.requiredCapability)) {
       return false;
     }
@@ -107,7 +109,8 @@ function expected(
   );
   let effective: GlobalAccess | null;
   if (active) {
-    effective = active.role;
+    // A client user is never more than read-only.
+    effective = user.role === 'CLIENT_USER' ? 'READONLY' : active.role;
   } else if (user.role === 'OPERATOR') {
     effective = user.globalAccess ?? 'NONE';
   } else {

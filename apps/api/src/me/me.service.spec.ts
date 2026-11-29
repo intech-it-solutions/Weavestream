@@ -503,3 +503,23 @@ describe('MeService.regenerateMfaBackupCodes', () => {
     );
   });
 });
+
+describe('MeService.profile memberships', () => {
+  const profileOf = async (role: string) => {
+    const findUnique = jest.fn().mockResolvedValue({ role, memberships: [], uiTheme: 'SYSTEM', uiAccent: 'LIME' });
+    const svc = makeService({ user: { findUnique } } as never, makeAudit());
+    await svc.profile({ id: 'u-1', role } as never);
+    return findUnique.mock.calls[0]![0].select.memberships.where as Record<string, unknown>;
+  };
+
+  it('names a client user only the companies whose portal is on', async () => {
+    expect(await profileOf('CLIENT_USER')).toEqual({
+      revokedAt: null,
+      company: { portalEnabled: true, archivedAt: null },
+    });
+  });
+
+  it('leaves internal users as they were', async () => {
+    expect(await profileOf('CONTRACTOR')).toEqual({ revokedAt: null });
+  });
+});

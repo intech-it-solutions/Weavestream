@@ -25,7 +25,7 @@ import { ZodBody } from '../common/zod-validation.pipe.js';
 import { requestMetaOf } from '../common/request-meta.js';
 import { RequireStepUp } from '../auth/step-up/require-step-up.decorator.js';
 import { InteractiveOnly } from '../auth/interactive-only.decorator.js';
-import { isStaffRole } from '../rbac/staff-role.js';
+import { isInternalRole } from '../rbac/internal-role.js';
 import { ClientAllowed } from '../rbac/client-allowed.decorator.js';
 
 /** Built by name, so a setting added later is not sent to client users. */
@@ -54,7 +54,7 @@ export class SettingsController {
   @AuthedOnly()
   async get(@CurrentUser() user: AuthedUser) {
     const settings = await this.settings.get();
-    return isStaffRole(user.role) ? settings : clientSettings(settings);
+    return isInternalRole(user.role) ? settings : clientSettings(settings);
   }
 
   /**

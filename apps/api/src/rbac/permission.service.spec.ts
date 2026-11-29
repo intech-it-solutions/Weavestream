@@ -1,4 +1,4 @@
-import { PermissionService, type PermissionInput } from './permission.service.js';
+import { allowedCompanyIds, PermissionService, resolveEffectiveAccess, type PermissionInput } from './permission.service.js';
 import { MembershipCacheService } from '../cache/membership-cache.service.js';
 import { inMemoryRedis } from '../cache/in-memory-redis.testing.js';
 
@@ -96,5 +96,66 @@ describe('PermissionService membership cache', () => {
       ['co-deny', 'deny'],
       ['co-odd', 'inherit'],
     ]);
+  });
+});
+
+describe('client users', () => {
+  const CLIENT: PermissionInput = { id: 'u-9', role: 'CLIENT_USER', globalAccess: null, platformCapabilities: [] };
+
+  function clientSetup(portalOn: boolean, memberships: unknown[] = READONLY) {
+    const s = setup();
+    s.prisma.membership.findMany.mockResolvedValue(memberships);
+    const findFirst = jest.fn().mockResolvedValue(portalOn ? { id: COMPANY } : null);
+    Object.assign(s.prisma, { company: { findFirst } });
+    return { ...s, findFirst };
+  }
+
+  it('reads a company only while its portal is on', async () => {
+    expect((await clientSetup(true).svc.can(CLIENT, 'asset.read', { companyId: COMPANY })).allowed).toBe(true);
+    const off = clientSetup(false);
+    expect((await off.svc.can(CLIENT, 'asset.read', { companyId: COMPANY })).allowed).toBe(false);
+    expect(off.findFirst).toHaveBeenCalledWith({
+      where: { id: COMPANY, portalEnabled: true, archivedAt: null },
+      select: { id: true },
+    });
+  });
+
+  it('never writes, even with a stored FULL membership', async () => {
+    const { svc } = clientSetup(true, FULL);
+    expect((await svc.can(CLIENT, 'asset.write', { companyId: COMPANY })).allowed).toBe(false);
+    expect((await svc.can(CLIENT, 'asset.read', { companyId: COMPANY })).allowed).toBe(true);
+    expect(resolveEffectiveAccess(CLIENT, FULL as never, COMPANY)).toBe('READONLY');
+  });
+
+  it('holds no capability, whatever is stored', async () => {
+    const { svc } = clientSetup(true);
+    const decision = await svc.can(
+      { ...CLIENT, platformCapabilities: ['COMPANY_MANAGE'] },
+      'company.manage',
+      { companyId: COMPANY },
+    );
+    expect(decision.allowed).toBe(false);
+  });
+
+  it('gives an unknown role nothing, membership or not', async () => {
+    const { svc } = clientSetup(true, FULL);
+    const odd = { ...CLIENT, role: 'PARTNER' as never };
+    expect((await svc.can(odd, 'asset.read', { companyId: COMPANY })).allowed).toBe(false);
+    expect(resolveEffectiveAccess(odd, FULL as never, COMPANY)).toBeNull();
+  });
+
+  it('does not ask about the portal for internal users', async () => {
+    const { svc, findFirst } = clientSetup(false);
+    expect((await svc.can(CONTRACTOR, 'asset.read', { companyId: COMPANY })).allowed).toBe(true);
+    expect(findFirst).not.toHaveBeenCalled();
+  });
+
+  it('lists only companies with the portal on', async () => {
+    const findMany = jest.fn().mockResolvedValue([{ companyId: COMPANY }]);
+    const prisma = { membership: { findMany } } as never;
+    await allowedCompanyIds(prisma, CLIENT);
+    expect(findMany.mock.calls[0][0].where.company).toEqual({ portalEnabled: true, archivedAt: null });
+    await allowedCompanyIds(prisma, CONTRACTOR);
+    expect(findMany.mock.calls[1][0].where.company).toBeUndefined();
   });
 });

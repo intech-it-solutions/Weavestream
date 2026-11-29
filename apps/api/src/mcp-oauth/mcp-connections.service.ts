@@ -10,7 +10,7 @@ import { AuditLogService } from '../audit/audit.service.js';
 import { AUDIT_ACTIONS } from '../audit/audit-actions.js';
 import type { AuthedUser } from '../common/current-user.decorator.js';
 import { lockUserForDelegatedMint } from '../auth/revoke-api-keys.js';
-import { isStaffRole } from '../rbac/staff-role.js';
+import { isInternalRole } from '../rbac/internal-role.js';
 import { assertActorMayManageOwner } from '../rbac/actor-authority.js';
 import { clientHostOf, isVerifiedClientId } from './mcp-oauth.constants.js';
 
@@ -84,7 +84,7 @@ export class McpConnectionsService {
     },
     meta: Meta,
   ): Promise<McpConnectionSummary> {
-    if (!isStaffRole(actor.role)) {
+    if (!isInternalRole(actor.role)) {
       throw new ForbiddenException('AI connections are not available for this account.');
     }
     return this.prisma.$transaction(async (tx) => {

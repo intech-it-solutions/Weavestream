@@ -7,7 +7,7 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import { SettingsService } from '../settings/settings.service.js';
 import { safeFetch } from '../common/egress/safe-fetch.js';
 import { McpConnectionsService, type McpRevokeReason } from './mcp-connections.service.js';
-import { isStaffRole } from '../rbac/staff-role.js';
+import { isInternalRole } from '../rbac/internal-role.js';
 import { oauthAdapterFactory } from './oauth-adapter.js';
 import {
   areAllowedRedirects,
@@ -335,7 +335,7 @@ export class OAuthProviderService implements OnModuleInit {
         });
         if (!user?.isActive || user.mfaEnforcementCompletedAt === null) return undefined;
         // AI apps are closed to client users.
-        if (!isStaffRole(user.role)) return undefined;
+        if (!isInternalRole(user.role)) return undefined;
         const grantId = (token as { grantId?: string } | undefined)?.grantId;
         if (grantId) {
           const connection = await this.connections.findActiveByGrant(grantId);

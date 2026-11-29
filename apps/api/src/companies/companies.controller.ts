@@ -84,8 +84,11 @@ export class CompaniesController {
 
   @Get(':id/children')
   @RequirePermission('company.read', { companyIdFrom: 'params.id' })
-  async listChildren(@Param('id', new ParseUUIDPipe()) id: string) {
-    return this.companies.listChildren(id);
+  async listChildren(
+    @CurrentUser() actor: AuthedUser,
+    @Param('id', new ParseUUIDPipe()) id: string,
+  ) {
+    return this.companies.listChildren(id, actor);
   }
 
   @Post()

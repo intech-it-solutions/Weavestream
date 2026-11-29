@@ -43,7 +43,7 @@ export class MeController {
     // `passwordAccess` is the user's own scope, a UI hint only (hide "New
     // password" per company via `passwordAccessForCompany`). Every password
     // read and create re-checks the policy server-side.
-    const profile = await this.me.profile(user.id);
+    const profile = await this.me.profile(user);
     return { ...profile, passwordAccess: user.passwordAccess };
   }
 

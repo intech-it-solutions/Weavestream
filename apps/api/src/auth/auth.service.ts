@@ -21,6 +21,7 @@ import { AuditLogService } from '../audit/audit.service.js';
 import { AUDIT_ACTIONS } from '../audit/audit-actions.js';
 import { SetupTokenService } from '../users/setup-token.service.js';
 import { themeFromDb, accentFromDb } from './ui-preferences.mapping.js';
+import { clientCompanyWhere, isClientReader } from '../client-visibility/client-visibility.js';
 import type { AuthedUser } from '../common/current-user.decorator.js';
 import { lockUserForAuthorityChange, revokeDelegatedAccessForUser } from './revoke-api-keys.js';
 import { effectiveSession } from './session-policy.js';
@@ -467,12 +468,15 @@ export class AuthService {
     return issuedBackupCodes ? { backupCodes: issuedBackupCodes } : {};
   }
 
-  async me(userId: string) {
+  async me(actor: Pick<AuthedUser, 'id' | 'role'>) {
     const user = await this.prisma.user.findUnique({
-      where: { id: userId },
+      where: { id: actor.id },
       include: {
         memberships: {
-          where: { revokedAt: null },
+          where: {
+            revokedAt: null,
+            ...(isClientReader(actor.role) ? { company: clientCompanyWhere() } : {}),
+          },
           select: {
             companyId: true,
             role: true,
