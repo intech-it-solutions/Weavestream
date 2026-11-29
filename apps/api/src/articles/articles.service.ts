@@ -1531,6 +1531,10 @@ export class ArticlesService {
     //   - its current body (no draft was in flight).
     const { updated, discardedDraftVersion, removedUploadIds } =
       await this.prisma.$transaction(async (tx) => {
+        // Same lock as `update`: a Publish cannot land in between and leave
+        // the archived row shown.
+        const [locked] = await this.lockArticle(tx, companyId, id);
+        if (!locked) throw new NotFoundException();
         const draft = await tx.articleVersion.findFirst({
           where: { articleId: id, companyId, isDraft: true },
         });
@@ -1572,7 +1576,14 @@ export class ArticlesService {
 
         await tx.article.updateMany({
           where: { id, companyId },
-          data: { archivedAt: new Date(), updatedBy: actor.id },
+          // Hidden from now on: a later sync may un-archive the article, and
+          // a sync never writes the flag.
+          data: {
+            archivedAt: new Date(),
+            visibleToClients: false,
+            revision: { increment: 1 },
+            updatedBy: actor.id,
+          },
         });
         const updated = await tx.article.findFirstOrThrow({
           where: { id, companyId },
@@ -1594,9 +1605,10 @@ export class ArticlesService {
       companyId,
       ip: meta.ip,
       userAgent: meta.userAgent,
-      before: { archivedAt: null },
+      before: { archivedAt: null, visibleToClients: existing.visibleToClients },
       after: {
         archivedAt: updated.archivedAt,
+        visibleToClients: false,
         ...(discardedDraftVersion !== null
           ? { discardedDraftVersion }
           : {}),

@@ -330,7 +330,9 @@ export class FoldersService {
       articleStrategy === 'archive'
         ? this.prisma.article.updateMany({
             where: { folderId: id, companyId, archivedAt: null },
-            data: { archivedAt: now },
+            // Hidden from now on, as `ArticlesService.archive` does: a later
+            // sync may un-archive one, and a sync never writes the flag.
+            data: { archivedAt: now, visibleToClients: false, revision: { increment: 1 } },
           })
         : this.prisma.article.updateMany({
             where: { folderId: id, companyId },
@@ -360,6 +362,7 @@ export class FoldersService {
       after: {
         archivedAt: updated.archivedAt,
         articlesCascade: articleStrategy,
+        ...(articleStrategy === 'archive' ? { articlesHidden: true } : {}),
       },
     });
     return this.serialize(updated);

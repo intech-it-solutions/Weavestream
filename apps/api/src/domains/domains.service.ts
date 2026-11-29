@@ -533,9 +533,11 @@ export class DomainsService {
     if (!existing.archivedAt) throw new BadRequestException('Not archived');
 
     await this.assertHostnameFree(companyId, existing.hostname, id);
+    const before = { archivedAt: existing.archivedAt, visibleToClients: existing.visibleToClients };
     await this.prisma.monitoredDomain.updateMany({
       where: { id, companyId },
-      data: { archivedAt: null },
+      // Comes back hidden: showing it again is a new decision.
+      data: { archivedAt: null, visibleToClients: false },
     });
     const updated = await this.prisma.monitoredDomain.findFirstOrThrow({
       where: { id, companyId },
@@ -548,8 +550,8 @@ export class DomainsService {
       companyId,
       ip: meta.ip,
       userAgent: meta.userAgent,
-      before: { archivedAt: existing.archivedAt },
-      after: { archivedAt: null },
+      before,
+      after: { archivedAt: null, visibleToClients: false },
     });
     return this.serialize(updated);
   }

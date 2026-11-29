@@ -895,9 +895,11 @@ export class PasswordsService {
   ): Promise<SerializedPasswordSummary> {
     const existing = await this.loadForRead(actor, companyId, id);
     if (!existing.archivedAt) throw new BadRequestException('Not archived');
+    const before = { archivedAt: existing.archivedAt, visibleToClients: existing.visibleToClients };
     await this.prisma.password.updateMany({
       where: { id, companyId },
-      data: { archivedAt: null, updatedBy: actor.id },
+      // Comes back hidden: showing it again is a new decision.
+      data: { archivedAt: null, visibleToClients: false, updatedBy: actor.id },
     });
     const updated = await this.prisma.password.findFirstOrThrow({
       where: { id, companyId },
@@ -910,8 +912,8 @@ export class PasswordsService {
       companyId,
       ip: meta.ip,
       userAgent: meta.userAgent,
-      before: { archivedAt: existing.archivedAt },
-      after: { archivedAt: null },
+      before,
+      after: { archivedAt: null, visibleToClients: false },
     });
     return this.toSummary(updated, actor);
   }
@@ -1366,13 +1368,19 @@ export class PasswordsService {
     return { archived: count };
   }
 
+  /**
+   * Bring back the passwords the asset's own archive took, and only those:
+   * the cascade stamps them with the asset's `archivedAt`. They come back
+   * hidden from clients, like the asset.
+   */
   async cascadeRestoreFromAsset(
     companyId: string,
     assetId: string,
+    assetArchivedAt: Date,
   ): Promise<{ restored: number }> {
     const { count } = await this.prisma.password.updateMany({
-      where: { companyId, assetId, archivedAt: { not: null } },
-      data: { archivedAt: null },
+      where: { companyId, assetId, archivedAt: assetArchivedAt },
+      data: { archivedAt: null, visibleToClients: false },
     });
     return { restored: count };
   }

@@ -390,6 +390,23 @@ describe('DomainsService — archive/restore', () => {
     const restored = await svc.restore(OPERATOR, 'co-1', original.id, META);
     expect(restored.archivedAt).toBeNull();
   });
+
+  it('restore brings a domain back hidden and audits the flag', async () => {
+    const { svc, audit } = makeStubs();
+    const shown = await svc.create(
+      OPERATOR,
+      'co-1',
+      { hostname: 'example.com', visibleToClients: true },
+      META,
+    );
+    expect(shown.visibleToClients).toBe(true);
+    await svc.archive(OPERATOR, 'co-1', shown.id, META);
+    expect((await svc.restore(OPERATOR, 'co-1', shown.id, META)).visibleToClients).toBe(false);
+    expect(audit.log.mock.calls.at(-1)![0]).toMatchObject({
+      before: { visibleToClients: true },
+      after: { visibleToClients: false },
+    });
+  });
 });
 
 describe('DomainsService — update', () => {

@@ -36,9 +36,14 @@ function build(opts: { rule?: boolean; archivedShown?: boolean } = {}) {
   };
   const audit = { log: jest.fn(async (_: { before: unknown; after: unknown }) => undefined) };
   const none = {} as never;
+  const upsertAsset = jest.fn();
+  const passwords = {
+    cascadeArchiveFromAsset: jest.fn(async () => ({ archived: 0 })),
+    cascadeRestoreFromAsset: jest.fn(async () => ({ restored: 0 })),
+  };
   const service = new AssetsService(
-    prisma as never, audit as never, none, none, none, { upsertAsset: jest.fn() } as never,
-    { cascadeRestoreFromAsset: async () => ({ restored: 0 }) } as never, none, none,
+    prisma as never, audit as never, none, none, none, { upsertAsset } as never,
+    passwords as never, none, none,
   );
   for (const [name, value] of [
     ['loadLayout', { id: LAYOUT, archivedAt: null, fields: [] }],
@@ -47,7 +52,7 @@ function build(opts: { rule?: boolean; archivedShown?: boolean } = {}) {
   ] as const) {
     jest.spyOn(service as never, name as never).mockReturnValue(value as never);
   }
-  return { service, tx, audit, prisma };
+  return { service, tx, audit, prisma, upsertAsset, passwords };
 }
 
 describe('create', () => {
@@ -77,7 +82,31 @@ describe('create', () => {
   });
 });
 
+describe('archive', () => {
+  it('clears the flag, so a later sync cannot bring the asset back shown, and audits it', async () => {
+    const { service, tx, audit, prisma, upsertAsset, passwords } = build();
+    prisma.asset.findFirst.mockResolvedValue({
+      id: ASSET, companyId: CO, archivedAt: null as never, visibleToClients: true,
+    });
+    await service.archive(actor, CO, ASSET, META);
+    const { data } = tx.asset.updateMany.mock.calls[0]![0];
+    expect(data).toMatchObject({ visibleToClients: false });
+    expect(upsertAsset).toHaveBeenCalledWith(tx, ASSET, CO);
+    expect(passwords.cascadeArchiveFromAsset).toHaveBeenCalledWith(CO, ASSET, data.archivedAt);
+    expect(audit.log.mock.calls[0]![0]).toMatchObject({
+      before: { archivedAt: null, visibleToClients: true },
+      after: { visibleToClients: false },
+    });
+  });
+});
+
 describe('restore', () => {
+  it('asks for only the passwords this archive took', async () => {
+    const { service, passwords } = build();
+    await service.restore(actor, CO, ASSET, META);
+    expect(passwords.cascadeRestoreFromAsset).toHaveBeenCalledWith(CO, ASSET, new Date(0));
+  });
+
   it('brings an asset back hidden, whatever the type rule says, and audits the change', async () => {
     const { service, tx, audit } = build({ rule: true, archivedShown: true });
     await service.restore(actor, CO, ASSET, META);

@@ -560,7 +560,8 @@ export class CompaniesService {
 
     const company = await this.prisma.company.update({
       where: { id },
-      data: { archivedAt: null },
+      // Comes back with its portal off: opening it again is a new decision.
+      data: { archivedAt: null, portalEnabled: false },
     });
 
     const members = await this.prisma.membership.findMany({
@@ -577,8 +578,8 @@ export class CompaniesService {
       companyId: company.id,
       ip: meta.ip,
       userAgent: meta.userAgent,
-      before: { archivedAt: before.archivedAt },
-      after: { archivedAt: null },
+      before: { archivedAt: before.archivedAt, portalEnabled: before.portalEnabled },
+      after: { archivedAt: null, portalEnabled: false },
     });
     return company;
   }

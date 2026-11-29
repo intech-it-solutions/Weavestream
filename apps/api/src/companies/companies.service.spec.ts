@@ -422,6 +422,24 @@ describe('CompaniesService slug uniqueness', () => {
   });
 });
 
+describe('CompaniesService restore', () => {
+  it('brings a company back with its portal off and audits it', async () => {
+    const companies = { a: makeCompany({ id: 'a', archivedAt: new Date(0), portalEnabled: true }) };
+    const audit = makeAudit();
+    const svc = new CompaniesService(
+      makePrisma(companies) as never,
+      audit as never,
+      makeCache() as never,
+    );
+    await svc.restore(ACTOR, 'a', META);
+    expect(companies.a).toMatchObject({ archivedAt: null, portalEnabled: false });
+    expect(audit.log.mock.calls[0]![0]).toMatchObject({
+      before: { portalEnabled: true },
+      after: { archivedAt: null, portalEnabled: false },
+    });
+  });
+});
+
 describe('CompaniesService sticky note reconciliation', () => {
   it('defaults severity to INFO when text is set without one', async () => {
     const companies = { c: makeCompany({ id: 'c' }) };

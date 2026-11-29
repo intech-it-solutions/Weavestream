@@ -2605,7 +2605,9 @@ export class AssetsService {
     await this.prisma.$transaction(async (tx) => {
       await tx.asset.updateMany({
         where: { id, companyId },
-        data: { archivedAt, updatedBy: actor.id },
+        // Hidden from now on: a later sync may un-archive the asset, and a
+        // sync never writes the flag.
+        data: { archivedAt, visibleToClients: false, updatedBy: actor.id },
       });
       // Phase 6: mirror `archived_at` into `search_index` so the default
       // query filter (`archived_at IS NULL`) hides the row immediately.
@@ -2630,8 +2632,8 @@ export class AssetsService {
       companyId,
       ip: meta.ip,
       userAgent: meta.userAgent,
-      before: { archivedAt: null },
-      after: { archivedAt, cascadedPasswords: cascade.archived },
+      before: { archivedAt: null, visibleToClients: existing.visibleToClients },
+      after: { archivedAt, visibleToClients: false, cascadedPasswords: cascade.archived },
     });
     return this.get(actor, companyId, id);
   }
@@ -2656,9 +2658,13 @@ export class AssetsService {
     });
 
     // Phase 10: mirror the restore onto embedded credentials the asset
-    // cascade previously archived. Only archived rows flip — any
-    // password that was archived on its own remains archived.
-    const cascade = await this.passwords.cascadeRestoreFromAsset(companyId, id);
+    // cascade previously archived. Any password that was archived on its
+    // own (another `archivedAt`) remains archived.
+    const cascade = await this.passwords.cascadeRestoreFromAsset(
+      companyId,
+      id,
+      existing.archivedAt,
+    );
 
     await this.audit.log({
       actorId: actor.id,

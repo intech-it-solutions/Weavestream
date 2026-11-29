@@ -124,6 +124,12 @@ function matchPassword(
     return false;
   }
   if (
+    where.archivedAt instanceof Date &&
+    where.archivedAt.getTime() !== row.archivedAt?.getTime()
+  ) {
+    return false;
+  }
+  if (
     typeof where.visibleToClients === 'boolean' &&
     where.visibleToClients !== row.visibleToClients
   ) {
@@ -844,6 +850,38 @@ describe('PasswordsService — archive / restore', () => {
     await expect(svc.archive(OPERATOR, 'co-1', 'pwd-a', META)).rejects.toThrow(
       BadRequestException,
     );
+  });
+});
+
+describe('PasswordsService — coming back from the archive', () => {
+  it('restores a password hidden and audits the flag', async () => {
+    const { svc, passwords, audit } = makeStubs({
+      passwords: [passwordRow({ id: 'pwd-a', archivedAt: now(-1000), visibleToClients: true })],
+    });
+    await svc.restore(OPERATOR, 'co-1', 'pwd-a', META);
+    expect(passwords[0]).toMatchObject({ archivedAt: null, visibleToClients: false });
+    expect(audit.log.mock.calls.at(-1)![0]).toMatchObject({
+      before: { visibleToClients: true },
+      after: { visibleToClients: false },
+    });
+  });
+
+  it('an asset restore brings back, hidden, only the passwords its own archive took', async () => {
+    const assetArchive = now(-1000);
+    const { svc, passwords } = makeStubs({
+      passwords: [
+        passwordRow({ id: 'with', assetId: 'asset-1', archivedAt: assetArchive, visibleToClients: true }),
+        passwordRow({ id: 'before', assetId: 'asset-1', archivedAt: now(-9000), visibleToClients: true }),
+        passwordRow({ id: 'live', assetId: 'asset-1', visibleToClients: true }),
+        passwordRow({ id: 'other', assetId: 'asset-2', archivedAt: assetArchive }),
+      ],
+    });
+    expect(await svc.cascadeRestoreFromAsset('co-1', 'asset-1', assetArchive)).toEqual({ restored: 1 });
+    const byId = (id: string) => passwords.find((p) => p.id === id)!;
+    expect(byId('with')).toMatchObject({ archivedAt: null, visibleToClients: false });
+    expect(byId('before').archivedAt).not.toBeNull();
+    expect(byId('live').visibleToClients).toBe(true);
+    expect(byId('other').archivedAt).not.toBeNull();
   });
 });
 

@@ -1897,6 +1897,30 @@ describe('ArticlesService', () => {
         expect(lock.mock.invocationCallOrder[0]!).toBeLessThan(read.mock.invocationCallOrder[0]!);
       });
 
+      it('archiving clears the flag under the row lock and audits it', async () => {
+        const { svc, prisma, articles, audit } = mkSvc({
+          articles: [publishedRow({ visibleToClients: true })],
+          versions: [v1Row({ visibleToClients: true })],
+        });
+        const lock = jest.spyOn(prisma, '$queryRaw');
+        const write = jest.spyOn(prisma.article, 'updateMany');
+        const start = articles[0]!.revision;
+        await svc.archive(actor(), 'c-1', 'art-1', meta());
+        expect(articles[0]!.visibleToClients).toBe(false);
+        expect(articles[0]!.revision).toBeGreaterThan(start);
+        const sql = lock.mock.calls[0]![0] as Prisma.Sql;
+        expect(sql.sql).toMatch(/FOR UPDATE/);
+        expect(sql.values).toEqual(['art-1', 'c-1']);
+        expect(lock.mock.invocationCallOrder[0]!).toBeLessThan(write.mock.invocationCallOrder[0]!);
+        expect(audit.log).toHaveBeenCalledWith(
+          expect.objectContaining({
+            action: 'article.archive',
+            before: { archivedAt: null, visibleToClients: true },
+            after: expect.objectContaining({ visibleToClients: false }),
+          }),
+        );
+      });
+
       describe('draft writes on a published article', () => {
         const shown = (live: boolean) =>
           mkSvc({
