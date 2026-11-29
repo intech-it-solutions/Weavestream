@@ -63,9 +63,13 @@ export function useLayoutBuilder({
   // + working copy so stable server IDs replace our transient `new-*`
   // keys and future diffs are computed against authoritative data.
   const lastVersion = useRef<number>(layout.version);
+  // What the working copy is based on. A save's response runs ahead of the
+  // refreshed `layout` prop.
+  const baseVersion = useRef<number>(layout.version);
   useEffect(() => {
     if (layout.version !== lastVersion.current) {
       lastVersion.current = layout.version;
+      baseVersion.current = layout.version;
       dispatch({ type: 'reset', fields: activeFields.map(toBuilder) });
     }
   }, [layout.version, activeFields]);
@@ -142,7 +146,7 @@ export function useLayoutBuilder({
     setError(null);
     setForcePrompt(null);
 
-    const prepared = prepareSave(fields);
+    const prepared = prepareSave(fields, baseVersion.current);
     if (!prepared.ok) {
       setError(prepared.error);
       return;
@@ -157,6 +161,7 @@ export function useLayoutBuilder({
     setSaving(false);
 
     if (res.ok) {
+      if (typeof res.data?.version === 'number') baseVersion.current = res.data.version;
       // Prefer the server's response so transient `new-*` keys are
       // replaced by persisted IDs immediately; fall back to the local
       // snapshot if the API ever shipped a thinner response.

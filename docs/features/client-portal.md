@@ -49,7 +49,7 @@ The portal switch, the flag on an asset or a file, the contact details switch an
 
 Everything starts hidden: hand-made, imported, copied, synced and created by the AI assistant. The one exception is a rule that shows new assets of one type in one company. A rule is applied once, when the asset is created; it never changes existing assets.
 
-A sync never changes what a person chose, and never shows an article. Restoring an archived asset or article brings it back hidden, and restoring an older version of an article never turns its flag on. Discarding a draft that changed the flag hides the article, even if its last published version was shown. A layout save that does not mention a field's flag leaves it as it was.
+A sync never changes what a person chose, and never shows an article. Restoring an archived asset or article brings it back hidden, and restoring an older version of an article never turns its flag on. Discarding a draft that changed the flag hides the article, even if its last published version was shown. A layout save that does not mention a field's flag leaves it as it was. A layout save is refused (409) when the layout changed since it was opened, and one that does not send the layout `version` it was based on can hide a field but never show one.
 
 ### What is closed
 

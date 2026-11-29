@@ -175,6 +175,7 @@ describe('LayoutBuilder header actions', () => {
       header().queryByRole('button', { name: 'More actions' }),
     ).not.toBeInTheDocument();
   });
+
 });
 
 describe('LayoutBuilder field state wiring', () => {
@@ -234,6 +235,33 @@ describe('LayoutBuilder field state wiring', () => {
       expect.objectContaining({ method: 'PUT' }),
     );
     expect(header().queryByText('unsaved')).not.toBeInTheDocument();
+  });
+
+  it('sends the version it loaded, then the one the save returned, and shows a conflict', async () => {
+    const loaded = { ...layout, fields: [nameField, serialField] } as unknown as LayoutSummary;
+    const put = jest.mocked(apiFetch);
+    const sentVersion = (n: number) => JSON.parse(String(put.mock.calls[n]![1]?.body)).version;
+    const save = () => fireEvent.click(header().getByRole('button', { name: 'Save layout' }));
+    const remove = (n: number) => fireEvent.click(screen.getAllByTitle('Remove field')[n]!);
+    put.mockResolvedValueOnce({ ok: true, data: { ...loaded, version: 4 } } as never);
+    render(<LayoutBuilder layout={loaded} stats={null} canEdit allLayouts={[]} />);
+
+    remove(1);
+    save();
+    await waitFor(() => expect(toast.push).toHaveBeenCalledWith('Layout saved', 'ok'));
+    expect(sentVersion(0)).toBe(3);
+
+    put.mockResolvedValueOnce({
+      ok: false,
+      status: 409,
+      problem: { error: 'LayoutChanged', message: 'This layout changed since it was opened.' },
+    } as never);
+    remove(1);
+    save();
+    expect(await screen.findByText(/This layout changed since it was opened/)).toBeInTheDocument();
+    expect(sentVersion(1)).toBe(4);
+    // Nothing is thrown away: the edit is still there to copy.
+    expect(header().getByText('unsaved')).toBeInTheDocument();
   });
 
   it('opens the selected field in the inspector', () => {

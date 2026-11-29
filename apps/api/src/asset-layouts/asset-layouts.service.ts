@@ -30,6 +30,11 @@ import { getTenantContext } from '@weavestream/shared/server';
 /** Another writer bumped the layout version between our read and write. */
 class LayoutVersionConflict extends Error {}
 
+const LAYOUT_CHANGED = {
+  error: 'LayoutChanged',
+  message: 'This layout changed since it was opened here. Reload the page and make your changes again.',
+} as const;
+
 export interface AuditMeta {
   ip: string;
   userAgent: string;
@@ -461,6 +466,12 @@ export class AssetLayoutsService {
     if (!before) throw new NotFoundException();
     if (before.archivedAt)
       throw new BadRequestException('Cannot edit fields on an archived layout');
+    if (input.version !== undefined && input.version !== before.version) {
+      throw new ConflictException(LAYOUT_CHANGED);
+    }
+    // A caller that did not say what it read may be a builder from before the
+    // flags were reset: it cannot show a field.
+    const mayShow = input.version !== undefined;
 
     // Validate options per field type via the strategy registry.
     for (const f of input.fields) {
@@ -549,6 +560,15 @@ export class AssetLayoutsService {
     let choiceTextChanged = false;
 
     const updatedLayout = await this.prisma.$transaction(async (tx) => {
+      // First, as in `addFieldOnce`: it row-locks the layout. The diff is
+      // computed from `before`, so this is guarded on its version even when
+      // the caller sent none.
+      const bumped = await tx.assetLayout.updateMany({
+        where: { id: layoutId, version: before.version },
+        data: { version: { increment: 1 } },
+      });
+      if (bumped.count !== 1) throw new ConflictException(LAYOUT_CHANGED);
+
       // Archive removed fields (soft). Destructive, but audit-friendly.
       if (removedIds.length > 0) {
         const safeRemovedIds = assertStringIdList(removedIds, 'removedIds');
@@ -603,7 +623,8 @@ export class AssetLayoutsService {
         const position = i;
         if (f.id && existingById.has(f.id)) {
           const old = existingById.get(f.id)!;
-          const visibleToClients = f.visibleToClients ?? old.visibleToClients;
+          const named = f.visibleToClients === true && !mayShow ? undefined : f.visibleToClients;
+          const visibleToClients = named ?? old.visibleToClients;
           await tx.assetField.update({
             where: { id: f.id },
             data: {
@@ -612,7 +633,8 @@ export class AssetLayoutsService {
               position,
               isRequired: f.isRequired,
               isUniquePerCompany: f.isUniquePerCompany,
-              visibleToClients,
+              // Not named: the column is left out, never written back.
+              ...(named === undefined ? {} : { visibleToClients: named }),
               isPrimary: f.isPrimary,
               showInTable: f.showInTable,
               options: f.options as Prisma.InputJsonValue,
@@ -651,7 +673,7 @@ export class AssetLayoutsService {
               position,
               isRequired: f.isRequired,
               isUniquePerCompany: f.isUniquePerCompany,
-              visibleToClients: f.visibleToClients ?? false,
+              visibleToClients: mayShow && f.visibleToClients === true,
               isPrimary: f.isPrimary,
               showInTable: f.showInTable,
               options: f.options as Prisma.InputJsonValue,
@@ -667,14 +689,10 @@ export class AssetLayoutsService {
         }
       }
 
-      // Bump the layout version atomically.
-      const layout = await tx.assetLayout.update({
+      return tx.assetLayout.findUniqueOrThrow({
         where: { id: layoutId },
-        data: { version: { increment: 1 } },
         include: { fields: { where: { archivedAt: null }, orderBy: { position: 'asc' } } },
       });
-
-      return layout;
     });
 
     // Emit audit rows outside the transaction but inside the same request.

@@ -227,6 +227,11 @@ export type UpdateAssetFieldInput = z.infer<typeof updateAssetFieldSchema>;
  * remove a field that already has values in any company.
  */
 export const saveAssetFieldsSchema = z.object({
+  /**
+   * The layout version the builder loaded. A save based on another version
+   * is refused (409). Without it a save can hide a field, never show one.
+   */
+  version: z.number().int().min(1).optional(),
   fields: z
     .array(
       z.object({

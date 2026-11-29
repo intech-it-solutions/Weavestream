@@ -296,8 +296,10 @@ export function layoutBuilderReducer(
  */
 export function prepareSave(
   fields: readonly BuilderField[],
+  version?: number,
 ): { ok: true; payload: SaveAssetFieldsInput } | { ok: false; error: string } {
   const payload = {
+    ...(version === undefined ? {} : { version }),
     fields: fields.map((f, i) => ({
       ...(f.id ? { id: f.id } : {}),
       name: f.name,

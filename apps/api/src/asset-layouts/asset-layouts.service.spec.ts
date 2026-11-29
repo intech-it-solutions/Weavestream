@@ -1,3 +1,4 @@
+import { ConflictException } from '@nestjs/common';
 import { AssetLayoutsService } from './asset-layouts.service.js';
 import type { AuthedUser } from '../common/current-user.decorator.js';
 
@@ -346,7 +347,10 @@ describe('AssetLayoutsService.saveFields search reindex', () => {
     const tx = {
       assetField: { updateMany: jest.fn(), update: jest.fn(), create: jest.fn() },
       assetLayout: {
-        update: jest.fn(async () => makeLayoutRow([existing])),
+        updateMany: jest.fn(async ({ where }: { where: { version?: number } }) => ({
+          count: where.version === makeLayoutRow([existing]).version ? 1 : 0,
+        })),
+        findUniqueOrThrow: jest.fn(async () => makeLayoutRow([existing])),
       },
     };
     const prisma = {
@@ -388,10 +392,71 @@ describe('AssetLayoutsService.saveFields search reindex', () => {
     const { service, searchIndex, tx } = harness(field);
     const { visibleToClients: _omit, ...unsaid } = field;
     await save(service, unsaid as never, field.options as never);
-    expect(tx.assetField.update).toHaveBeenCalledWith(
-      expect.objectContaining({ data: expect.objectContaining({ visibleToClients: stored }) }),
-    );
+    // Left out, so a save that says nothing cannot write back a value it read.
+    expect(tx.assetField.update.mock.calls[0]![0].data).not.toHaveProperty('visibleToClients');
     expect(searchIndex.reindexLayout).not.toHaveBeenCalled();
+  });
+
+  describe('client flag and layout version', () => {
+    const VERSION = makeLayoutRow([]).version;
+    const rowOf = (field: MockFieldRow, over: object = {}) => {
+      const { archivedAt: _archivedAt, ...rest } = field;
+      return { ...rest, position: 0, ...over };
+    };
+    const put = (service: AssetLayoutsService, fields: object[], version?: number) =>
+      service.saveFields(OPERATOR, 'l-1', { fields, ...(version === undefined ? {} : { version }) } as never, {}, META);
+
+    it('shows a field only for a save that sends the current version', async () => {
+      const field = makeField({ visibleToClients: false });
+      const current = harness(field);
+      await put(current.service, [rowOf(field, { visibleToClients: true })], VERSION);
+      expect(current.tx.assetField.update.mock.calls[0]![0].data.visibleToClients).toBe(true);
+
+      // A builder from before the deploy sends its old values and no version.
+      const old = harness(field);
+      await put(old.service, [rowOf(field, { visibleToClients: true })]);
+      expect(old.tx.assetField.update.mock.calls[0]![0].data).not.toHaveProperty('visibleToClients');
+      expect(old.searchIndex.reindexLayout).not.toHaveBeenCalled();
+    });
+
+    it('creates a field hidden without a version, as asked with one', async () => {
+      const field = makeField();
+      const added = { name: 'Serial', slug: 'serial', fieldType: 'TEXT', position: 1, isRequired: false,
+        isUniquePerCompany: false, isPrimary: false, showInTable: false, options: {}, visibleToClients: true };
+      for (const version of [undefined, VERSION]) {
+        const { service, tx } = harness(field);
+        tx.assetField.create.mockImplementation(async ({ data }: { data: object }) => ({ id: 'f-new', ...data }));
+        await put(service, [rowOf(field), added], version);
+        expect(tx.assetField.create.mock.calls[0]![0].data.visibleToClients).toBe(version !== undefined);
+      }
+    });
+
+    it('can hide a field without a version', async () => {
+      const field = makeField({ visibleToClients: true });
+      const { service, tx } = harness(field);
+      await put(service, [rowOf(field, { visibleToClients: false })]);
+      expect(tx.assetField.update.mock.calls[0]![0].data.visibleToClients).toBe(false);
+    });
+
+    it('refuses a stale version and writes nothing', async () => {
+      const field = makeField();
+      const { service, tx } = harness(field);
+      await expect(put(service, [rowOf(field)], VERSION - 1)).rejects.toBeInstanceOf(ConflictException);
+      expect(tx.assetField.update).not.toHaveBeenCalled();
+      expect(tx.assetField.updateMany).not.toHaveBeenCalled();
+    });
+
+    it.each([VERSION, undefined])('guards the write on the version read (sent: %p), before any field write', async (version) => {
+      const field = makeField();
+      const { service, tx } = harness(field);
+      tx.assetLayout.updateMany.mockResolvedValue({ count: 0 });
+      await expect(put(service, [rowOf(field)], version)).rejects.toBeInstanceOf(ConflictException);
+      expect(tx.assetLayout.updateMany).toHaveBeenCalledWith({
+        where: { id: 'l-1', version: VERSION },
+        data: { version: { increment: 1 } },
+      });
+      expect(tx.assetField.updateMany).not.toHaveBeenCalled();
+    });
   });
 
   it('creates a new field hidden when a save does not name the flag, and audits the flag', async () => {
