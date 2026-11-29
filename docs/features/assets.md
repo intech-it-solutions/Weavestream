@@ -94,7 +94,7 @@ Version history is closed to client users. Were it opened, they could read histo
 
 Two things to know before changing history-relevant settings:
 
-- **Making a field visible to clients exposes its history.** Visibility is applied when history is read, not when it is written. If you switch a field to **Visible to clients**, client users can then read every earlier value that field held, including values entered while it was hidden. Redact the field's history first (below) if those older values must stay private. The layout editor asks for confirmation before it shows a saved field to clients.
+- **Making a field visible to clients shows its current value, files included.** It also covers the field's history: visibility is applied when history is read, not when it is written. Version history is closed to client users, so nothing more is shown today; if it were opened, they could read every earlier value that field held, including values entered while it was hidden. Redact the field's history first (below) if those older values must stay private. The layout editor asks for confirmation before it shows a saved field to clients.
 - **Restoring can overwrite integration-owned values.** A restore is an ordinary edit, so it will write a field even if an integration syncs it. The next sync normally sets it back to the source value (unless the field is set to preserve manual edits), and that sync appears in history as a **System** version.
 
 History is bounded: at most 500 versions are kept per asset (oldest dropped first, never the first or the latest), and an operator can prune by age with the `prune-asset-versions` CLI command. To erase a value from history, see **Redacting history** below and [Data Retention](/security/data-retention/#asset-versions).
@@ -102,6 +102,8 @@ History is bounded: at most 500 versions are kept per asset (oldest dropped firs
 ### Redacting history
 
 Users with the asset purge permission can erase captured values from history: all versions of one field, or every value of one version. A version name that is a copy of the erased value (a name taken from the primary field) is erased with it, and erasing a whole version also erases its name and integration link. The version rows and numbers stay, marked **redacted** in the panel. A redacted value can never be restored: a whole-version restore keeps the current value of each redacted field, and a fully redacted version cannot be restored at all. A file, tag or linked asset that was deleted after that version cannot be restored either; the restore is refused and names the field. This needs a fresh step-up confirmation and a signed-in session (not an API key), and is audited without values. It does not change the live value, the audit log, or earlier backups.
+
+**Files removed from a field.** Redaction erases the record that a field held a file, not the file. A file put into a field loses its own client flag, so once it is removed or replaced it stays on the asset but hidden from client users, whether or not its history is redacted, pruned or capped. It can be shown only by a person: by putting it in a visible field or, when there is a screen for it, by turning on the file's own flag. While history still says a hidden, archived or deleted field held the file, that flag alone does not show it; redacting that history lifts this second check, and lets a copy of the asset include the file (hidden, like any new file). To remove a file for good, delete it.
 
 API (all under `/companies/:companyId/assets/:id`):
 

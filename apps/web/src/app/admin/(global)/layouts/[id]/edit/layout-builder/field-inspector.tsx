@@ -170,14 +170,14 @@ export function FieldInspector({
           label="Visible to clients"
           value={field.visibleToClients}
           onChange={(v) => {
-            // Visibility applies to a field's whole version history, so
-            // showing a saved field also publishes the values it held
-            // while hidden, for every company that uses this layout.
+            // Visibility applies to the current value, its files included, and
+            // to a field's whole version history (closed to client users today),
+            // for every company that uses this layout.
             if (
               v &&
               isPersisted &&
               !window.confirm(
-                `Show "${field.name || 'this field'}" to clients?\n\nClient users will also see every earlier value of this field in asset history, including values saved while it was hidden, for every company that uses this layout. Redact that history first if those values must stay private.`,
+                `Show "${field.name || 'this field'}" to clients?\n\nClient users will see its current value on every asset shown to them, for every company that uses this layout. Version history is closed to them; if it is ever opened, it includes every earlier value of this field, also those saved while it was hidden. Redact that history first if those values must stay private.\n\nRedacting neither deletes nor shows a file that was removed from this field: it stays hidden from client users until someone shows that file or puts it in a visible field.`,
               )
             ) {
               return;

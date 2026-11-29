@@ -262,6 +262,10 @@ describe('LayoutBuilder field state wiring', () => {
     const confirm = jest.spyOn(window, 'confirm').mockReturnValueOnce(false);
     fireEvent.click(toggle());
     expect(confirm).toHaveBeenCalledWith(expect.stringContaining('every earlier value'));
+    // What redaction does, and does not do, to files taken out of the field.
+    expect(confirm).toHaveBeenCalledWith(
+      expect.stringMatching(/history is closed to them[\s\S]*Redacting neither deletes nor shows a file that was removed/),
+    );
     expect(toggle()).toHaveAttribute('aria-pressed', 'false');
 
     confirm.mockReturnValueOnce(true);
