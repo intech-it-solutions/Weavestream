@@ -56,14 +56,10 @@ For very large ranges, IPAM automatically switches to a compact assigned-address
 
 ## Client Portal Visibility
 
-IPAM is also available in the client portal as a read-only experience:
+IPAM is closed to client users. Contractors with a membership still see the read-only IPAM pages in the portal:
 
 - Subnet list with utilization and conflict indicators
 - Per-subnet detail view of occupants, reservations, and address space
-
-In the portal, reservations show the address and label but not the staff notes, and no subnet, reservation or provenance response carries staff user ids or integration details (where a record came from). Staff see all of it.
-
-Occupants that come from an IP address field hidden from clients, or from an archived field, are left out of the portal. Utilization, claimed and free counts, and conflicts in the portal are worked out from what the client can see, so they can differ from the staff view of the same subnet.
 
 ## Permissions and Scope
 

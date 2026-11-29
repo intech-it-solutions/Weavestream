@@ -56,6 +56,8 @@ A `CLIENT_USER` attempting to access data beyond their permitted tenant or see h
 
 - Client users are **scoped to specific tenants** via memberships. No admin routes are accessible.
 - Fields marked `visibleToClients=false` are **stripped server-side** before the response is sent — not merely hidden in the UI.
+- Client users are refused every API route that is not on a written list; a test fails when a route is added without a decision. API keys and AI connections do not work for them.
+- A client user sees a record only with the company's portal on, a membership and the record's own flag; the rule is applied in the query.
 - Client users cannot access any `/admin` route — the API returns 403.
 - A client user cannot escalate to `OPERATOR` without a `SUPER_ADMIN` changing their global role.
 

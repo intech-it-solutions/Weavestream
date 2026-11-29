@@ -111,7 +111,7 @@ Folder changes and breach checks are not listed, because they do not concern one
 
 Per-password controls:
 
-- **Visible to clients** — whether the password appears in the client portal
+- **Visible to clients** — whether the password appears in the client portal (while the portal is switched on for the company)
 - **Reason to view** — prompt the user for a justification before revealing the secret
 - **Internal access** — restrict which internal (non-client) users can see the credential at all
 

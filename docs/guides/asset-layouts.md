@@ -39,7 +39,7 @@ Repeat for each field you want on the layout.
 | **Label** | The display name for the field |
 | **Primary** | Highlight this field in list and table views |
 | **Show in table** | Whether this field appears as a column in the asset list |
-| **Visible to clients** | Whether this field appears in the client portal |
+| **Visible to clients** | Whether this field appears in the client portal, inside assets that are shown. Off for new fields |
 
 ### For `DATE` and `DATETIME` fields
 

@@ -28,7 +28,7 @@ Queries run against the `tsvector` column with GIN indexing for fast lookups.
 
 Search results are always **scoped to the requesting user's accessible tenants**. A user cannot find records from a tenant they are not a member of. Additionally:
 
-- Fields marked `visibleToClients=false` are stripped from client portal results
+- Search is closed to client users. Results for them would hold only records shown to them and text from fields marked visible
 - Archived entities are excluded from search results
 - Password entries follow their own internal-access list, then the active company membership override, then the global password access policy. Attachments of entries an internal user cannot open are hidden too. See [Password access restrictions](/features/passwords/#access-restrictions).
 

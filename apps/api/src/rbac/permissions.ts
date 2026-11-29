@@ -232,7 +232,7 @@ export const PERMISSIONS: Record<Action, PermissionRule> = {
     scope: 'company',
     allowFull: true,
     allowReadonly: true,
-    note: 'CLIENT_USER sees only related articles whose visibleToClients=true; filter applied by RelationsService.listRelated.',
+    note: 'Closed to CLIENT_USER (no route is marked). RelationsService.listRelated applies the client rule anyway.',
   },
   'relation.write': {
     scope: 'company',
@@ -244,7 +244,7 @@ export const PERMISSIONS: Record<Action, PermissionRule> = {
     scope: 'company',
     allowFull: true,
     allowReadonly: true,
-    note: 'CLIENT_USER sees only rows where visibleToClients=true; per-row filter applied by DomainsService.',
+    note: 'CLIENT_USER sees only shown rows (client-visibility.ts).',
   },
   'domain.manage': {
     scope: 'company',
@@ -256,7 +256,7 @@ export const PERMISSIONS: Record<Action, PermissionRule> = {
     scope: 'company',
     allowFull: true,
     allowReadonly: true,
-    note: 'CLIENT_USER sees only rows where visibleToClients=true.',
+    note: 'CLIENT_USER sees only shown rows (client-visibility.ts).',
   },
   'password.write': {
     scope: 'company',
@@ -267,7 +267,7 @@ export const PERMISSIONS: Record<Action, PermissionRule> = {
     scope: 'company',
     allowFull: true,
     allowReadonly: true,
-    note: 'CLIENT_USER may reveal only passwords flagged visibleToClients=true. `restrictedToUserIds` and `requireReasonToView` are enforced inside PasswordsService.',
+    note: 'CLIENT_USER may reveal only shown passwords (client-visibility.ts). `restrictedToUserIds` and `requireReasonToView` are enforced inside PasswordsService.',
   },
   'password.archive': {
     scope: 'company',

@@ -64,7 +64,7 @@ Each upload record stores:
 
 ## Upload Limits
 
-A client user cannot delete, or attach a file to, anything they cannot read: a hidden or archived article, a hidden or archived credential, or a field hidden from clients. Attaching to such a parent answers **400** (`AttachmentParentInvalid`, the same answer as a parent that does not exist), and deleting a file on it answers **404**. Restoring a deleted file stays super-admin only. A client reader is never told which user uploaded a file.
+A client user cannot delete, or attach a file to, anything they cannot read: a hidden or archived article, a hidden or archived credential, or a field hidden from clients. Attaching to such a parent answers **400** (`AttachmentParentInvalid`, the same answer as a parent that does not exist), and deleting a file on it answers **404**. Client users cannot upload or delete files at all. They can open a file only when the record it belongs to is [shown to them](/features/client-portal/#what-client-users-can-see); a file attached to an asset also needs its own flag, which a file loses when it is put into a field. Restoring a deleted file stays super-admin only. A client reader is never told which user uploaded a file.
 
 The maximum upload size is controlled by `MAX_UPLOAD_MB` in `.env` (default: 25 MB). The client-side mirror variable `NEXT_PUBLIC_MAX_UPLOAD_MB` should be kept in sync.
 

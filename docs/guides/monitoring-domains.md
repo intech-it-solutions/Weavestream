@@ -62,7 +62,7 @@ To expose a domain's status to the client portal:
 1. Open the domain's detail page
 2. Toggle **Visible to clients** to on
 
-The domain and its check history will then appear in the [client portal](/features/client-portal/) for that tenant.
+The domain will then appear in the [client portal](/features/client-portal/) for that tenant, while the portal is switched on for it. Check history stays with staff.
 
 ## Check Frequency
 

@@ -77,7 +77,7 @@ Deliberate omissions, so you know where to reach for a laptop:
 
 - The mobile app is served same-origin from the web container — there is nothing separate to enable, expose, or license.
 - Sessions, MFA enforcement, IP rules, role scoping, and audit behave identically to desktop; the mobile client introduces no new authorization surface.
-- Client-portal users can sign in too; they see the same read-only scope the portal grants them, and the Ask anything tab is hidden for them.
+- Client-portal users can sign in too; they see the same read-only scope the portal grants them (nothing until it is shown to them), and the Ask anything tab is hidden for them.
 - A password changed from a phone goes through the same endpoint, rate limit, brute-force lockout, and audit entries as a desktop change, and revokes the account's other sessions the same way. Mobile adds no second path.
 - Cross-org search results exclude archived (offboarded) organizations; the same exclusion applies to desktop's global search.
 - Direct links to records (`/m/passwords/…` and friends) open under the phone's last-used organization. A link to a record in a *different* organization shows a not-found state with a **Search all organizations** action — the URL carries no organization, so this is the honest path rather than guessing.

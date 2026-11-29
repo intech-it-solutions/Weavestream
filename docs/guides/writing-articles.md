@@ -117,7 +117,7 @@ To expose an article in the [client portal](/features/client-portal/):
 2. Toggle **Visible to clients** in the metadata panel
 3. Save
 
-The article will immediately appear in the portal for that tenant's client users.
+New articles start with it off. The article then appears for that tenant's client users while the [portal](/features/client-portal/) is switched on for the tenant.
 
 ## Searching Articles
 

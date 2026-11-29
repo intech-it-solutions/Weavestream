@@ -126,7 +126,7 @@ To extend a contractor's access, update the `expiresAt` date on their membership
 
 ## Visibility Flags vs RBAC
 
-RBAC controls **who can access which tenant**. Visibility flags (`visibleToClients`) control **what content within a tenant** a client user can see.
+RBAC controls **who can access which tenant**. Visibility flags (`visibleToClients`) and the company's portal switch control **what content within a tenant** a client user can see; everything starts hidden. Whatever a membership says, a client user is read-only and reaches only the routes listed for the [client portal](/features/client-portal/).
 
 Both layers are enforced server-side.
 

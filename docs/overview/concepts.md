@@ -84,7 +84,7 @@ Fields have additional options: primary designation (highlighted in list views),
 
 An **Article** is a rich-text documentation page belonging to a tenant. Articles are authored in the Tiptap editor (tables, images, code blocks, task lists) and organised into **Folders**.
 
-Articles can be marked `visibleToClients` to expose them in the [Client Portal](/features/client-portal/).
+Articles start hidden and can be marked `visibleToClients` to expose them in the [Client Portal](/features/client-portal/).
 
 ![Articles](./assets/articles.png)
 

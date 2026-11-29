@@ -30,6 +30,9 @@ All notable changes to Weavestream are documented here. The format follows [Keep
 
 ### Changed
 
+- **The client portal shows nothing until you say so.** A client user sees a record only when the portal is on for the company, the record's own flag is on and nothing is archived; inside an asset, each field also needs **Visible to clients**. **This hides everything that was visible before:** assets and files now have a flag of their own, the portal is off for every company, and the flags on articles, article drafts and layout fields are reset to off. Passwords and domains keep their flags. The admin screens for the portal switch and the asset and file flags follow in a later release. Before going back to an earlier version, deactivate every client user: older code ignores the new flags and shows every asset. See [Client Portal](/features/client-portal/#what-client-users-can-see).
+- **New records start hidden from clients**, also when imported, copied, synced or proposed by the AI assistant. The AI assistant can no longer propose an article as visible. Restoring an asset or article from the archive brings it back hidden, and restoring an article version or discarding a draft never shows it.
+
 - **Password history shows the name, username and URL of every version.** Earlier usernames can be read straight from the list, and the fields that changed are highlighted. Notes, passwords and TOTP secrets stay encrypted and are only shown through **Reveal**. Client-portal users still see only the history metadata (who changed which fields, and when), never these captured values.
 - **Option cards look the same everywhere.** The platform capabilities picker in the create and edit user dialogs, **Include passwords (plaintext)** in the export wizard, and the internal access choice on a password use the shared option cards. The export option no longer turns the card red; its warning text turns red while it is selected. Arrow keys now move between the two internal access choices.
 
@@ -54,6 +57,9 @@ All notable changes to Weavestream are documented here. The format follows [Keep
 - On the first integration sync after upgrading, assets whose title differs from their layout's primary field are renamed once, and each rename adds a version entry.
 
 ### Security
+
+- **Client users reach only a written list of routes.** Everything else is refused, including AI chat, AI apps, API keys, IPAM, expiries, search, related items, tags, stars, exports and version history. Client users are read-only whatever their membership says, see only a company's name and logo, and no longer see domain check details.
+- **Files follow the record they belong to.** Client users can open a file only when its record is shown; a file that was in a hidden field stays closed even after version history is redacted or pruned. Photo pages no longer reveal by their size that hidden files exist.
 
 - **Managing accounts follows your own access.** Unless you are a super admin, you can no longer edit, reset or sign out an account that holds platform capabilities or default company access you do not hold (company memberships and password allow-lists are not compared). Creating a user together with a company membership now also needs `MEMBERSHIP_MANAGE` and a step-up confirmation, and giving an account more access, or changing it from a client user, voids setup links that someone else issued for it. See [Who can manage which account](/guides/permissions/#who-can-manage-which-account).
 - **Client users and files.** Client users can no longer open files of an asset that was permanently deleted, hidden fields are recognised more consistently, and a copied asset leaves out attachments that belong or belonged to a hidden, archived or deleted field; the copy is then reported as incomplete and a move keeps the original.

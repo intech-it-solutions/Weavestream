@@ -60,7 +60,7 @@ Each field supports additional configuration:
 |---|---|
 | **Primary field** | Highlighted in list and table views |
 | **Show in table** | Controls column visibility in asset list tables |
-| **Visible to clients** | Whether the field appears in the client portal |
+| **Visible to clients** | Whether the field appears in the client portal, inside assets that are shown. Off for new fields |
 | **Expiry tracking** | `DATE` and `DATETIME` fields — enables countdown and colour-coded status |
 | **Unique per company** | Enforces uniqueness of the field value within a tenant |
 
@@ -90,7 +90,7 @@ Restoring is **forward-only**: it appends a new version (reason `restore ... fro
 
 Assets that existed before version history was introduced get their previous state recorded as a baseline version the first time they are edited. Edits made before then are not reconstructed (the audit log is the only record of them, and is subject to retention).
 
-Client users can read history only for fields they can see on the asset; fields hidden from clients are removed from the response, including from the list of changed fields. Client users also never see who made a change, and the only reason text they get is `restore from vN`. Stored restore reasons never contain field names (`restore from vN`, or `restore from vN (field restore)`); the panel builds the details from the changed fields when it displays them.
+Version history is closed to client users. Were it opened, they could read history only for fields they can see on the asset; fields hidden from clients are removed from the response, including from the list of changed fields. Client users also never see who made a change, and the only reason text they get is `restore from vN`. Stored restore reasons never contain field names (`restore from vN`, or `restore from vN (field restore)`); the panel builds the details from the changed fields when it displays them.
 
 Two things to know before changing history-relevant settings:
 

@@ -11,7 +11,7 @@ This guide walks through setting up a client portal for a tenant — from config
 
 ## Overview
 
-Each tenant in Weavestream has a client portal at `/portal/<company-slug>`. The portal shows a curated subset of the tenant's data, controlled by `visibleToClients` flags set by operators.
+Each tenant in Weavestream has a client portal at `/portal/<company-slug>`. Everything is hidden until an operator shows it. See [Client Portal](/features/client-portal/#what-client-users-can-see) for the full rule, including the switches that do not have an admin screen yet.
 
 ## Step 1 — Decide what to expose
 
@@ -29,8 +29,7 @@ Start with a conservative configuration — expose only what the client actively
 ## Step 2 — Mark articles as visible
 
 1. Open the tenant's **Articles** section
-2. For each article you want to expose: open the article, toggle **Visible to clients** to on
-3. Alternatively, toggle visibility from the article list view
+2. For each article you want to expose: open the article, toggle **Visible to clients** to on. New articles start with it off
 
 !!!tip Folder structure
 Create a dedicated folder (e.g. "Client Documentation") for articles intended for clients. This makes it easy to see at a glance what is exposed.
@@ -42,7 +41,9 @@ Asset field visibility is set in the **Layout Builder**, not per-asset:
 
 1. Go to **Admin → Layouts**
 2. Open the relevant layout
-3. For each field, toggle **Visible to clients**
+3. For each field, toggle **Visible to clients**. New fields start with it off
+
+A visible field shows only inside assets that are themselves shown.
 
 Fields with this toggle off are stripped from the response before it reaches the browser — even if a client inspects their network traffic, they cannot see hidden field values.
 
@@ -60,7 +61,7 @@ Once the client completes setup (sets their password and enrolls MFA), grant the
 
 1. Go to **Admin → Memberships** or the tenant's settings
 2. Add a membership for the client user
-3. Set the role to `CLIENT_VIEWER` (read-only) or `CLIENT_ADMIN` (can manage other client users)
+3. Client memberships are always read-only
 
 ## Step 5 — Test the portal
 
@@ -78,12 +79,12 @@ If you remove a client user's membership, their access is revoked on the next re
 
 ## Client Portal Capabilities
 
-| Action | CLIENT_VIEWER | CLIENT_ADMIN |
-|---|---|---|
-| Read visible articles | ✓ | ✓ |
-| Read visible asset fields | ✓ | ✓ |
-| Reveal visible passwords | ✓ | ✓ |
-| View domain check history | ✓ | ✓ |
-| Manage client users | ✗ | ✓ |
-| Create or edit content | ✗ | ✗ |
-| Access admin interface | ✗ | ✗ |
+| Action | Client user |
+|---|---|
+| Read shown articles, assets and their visible fields | ✓ |
+| Reveal shown passwords | ✓ |
+| View the status of shown domains | ✓ |
+| View domain check history | ✗ |
+| Manage client users | ✗ |
+| Create or edit content | ✗ |
+| Access admin interface | ✗ |
