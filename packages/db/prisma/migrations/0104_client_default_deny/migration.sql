@@ -9,15 +9,35 @@
 -- Rollback: code from before this migration ignores the new columns and shows
 -- every asset again. Deactivate every client user before going back.
 --
--- Locks: the ALTERs do not rewrite a table (constant defaults), but each takes
--- ACCESS EXCLUSIVE until this migration commits, in the order the app writes
--- (companies, assets, uploads, asset_fields, articles, search_index). It waits
--- for running writes; if it is ever picked as a deadlock victim the whole file
--- rolls back and can be run again. New columns and defaults come first, so
--- nothing written meanwhile can keep the old default.
--- The time held is the search_index reset: one UPDATE of every asset and upload
--- row, about a second per 10,000 rows. The CREATE TABLE takes SHARE ROW
--- EXCLUSIVE on companies, asset_layouts and users for its foreign keys.
+-- Deploy: stop the worker, every sync and the old API first. Nothing is correct
+-- or fast about this migration under load; the rules below only keep it safe.
+--
+-- If it fails, nothing is changed (one transaction), but the migration runner
+-- records the failure and the API does not start until that is cleared:
+--   prisma migrate resolve --rolled-back 0104_client_default_deny
+-- Then stop what held the lock and deploy again.
+--
+-- Locks: all of them are taken up front, before anything is changed, and the
+-- wait for each is short, so a running request is not queued behind a migration
+-- that cannot get in. The order is the one a record write takes them in: the
+-- record, its search row, then its company (foreign key). It is not a proof
+-- against deadlock: LOCK TABLE takes its tables one after another, and a
+-- transaction that reads a company first and a record later takes them the
+-- other way round. Then Postgres, or the timeout, ends one of the two. Hence
+-- the first rule: stop the writers.
+-- The ALTERs do not rewrite a table (constant defaults). The time held is the
+-- search_index reset: one UPDATE of every asset and upload row, about a second
+-- per 10,000 rows. article_versions needs no lock of its own: its rows are only
+-- written by a transaction that holds its article.
+
+BEGIN;
+
+SET LOCAL lock_timeout = '3s';
+
+LOCK TABLE "assets", "articles", "uploads", "asset_fields", "search_index", "companies"
+  IN ACCESS EXCLUSIVE MODE;
+-- What the foreign keys of the new table take.
+LOCK TABLE "asset_layouts", "users" IN SHARE ROW EXCLUSIVE MODE;
 
 ALTER TABLE "companies"
   ADD COLUMN "portal_enabled" BOOLEAN NOT NULL DEFAULT false,
@@ -140,3 +160,5 @@ BEGIN
     RETURN NEW;
 END;
 $$ LANGUAGE plpgsql;
+
+COMMIT;
