@@ -252,6 +252,47 @@ describe('ensureResourceDestination', () => {
     expect(prisma.integrationFieldMapping.createMany).toHaveBeenCalledTimes(1);
   });
 
+  it('creates a Halo site ID field hidden from clients and the name and email fields visible', async () => {
+    const identifiers: RecommendedDestination = {
+      layout: { name: 'People', slug: 'people', icon: 'person', color: 'blue' },
+      fields: [
+        { sourceField: 'name', name: 'Name', slug: 'name', fieldType: 'TEXT', syncDirection: 'source_wins', isPrimary: true, showInTable: true, options: {} },
+        { sourceField: 'email', name: 'Email', slug: 'email', fieldType: 'EMAIL', syncDirection: 'source_wins', isPrimary: false, showInTable: true, options: {} },
+        { sourceField: 'halo_site_id', name: 'Halo site ID', slug: 'halo_site_id', fieldType: 'TEXT', syncDirection: 'source_wins', isPrimary: false, showInTable: false, options: {} },
+      ],
+    };
+    const prisma = fakePrisma({
+      assetField: {
+        findMany: jest.fn().mockResolvedValue(
+          identifiers.fields.map((field, index) => ({
+            id: `${index + 1}`.padStart(8, '0') + '-0000-4000-8000-000000000000',
+            slug: field.slug,
+            fieldType: field.fieldType,
+          })),
+        ),
+        createMany: jest.fn().mockResolvedValue({ count: identifiers.fields.length }),
+      },
+    });
+    await ensureResourceDestination(prisma, 'integration-1', 'people', identifiers);
+    const created = prisma.assetField.createMany.mock.calls[0]![0].data as Array<{ slug: string; visibleToClients: boolean }>;
+    expect(created.map((field) => [field.slug, field.visibleToClients])).toEqual([
+      ['name', true],
+      ['email', true],
+      ['halo_site_id', false],
+    ]);
+  });
+
+  it('does not alter fields of an existing layout', async () => {
+    const prisma = fakePrisma({
+      assetLayout: {
+        findFirst: jest.fn().mockResolvedValue({ id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', slug: 'breeze_devices', isActive: true }),
+        create: jest.fn(),
+      },
+    });
+    await ensureResourceDestination(prisma, 'integration-1', 'devices', recommendation);
+    expect(prisma.assetField.createMany).not.toHaveBeenCalled();
+  });
+
   it('provisions one complete Breeze site layout with resource-specific mappings', async () => {
     const layoutId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
     const resources = new Map([

@@ -10,12 +10,14 @@ import type { AuthedUser } from '../common/current-user.decorator.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { AssetLayoutsService } from '../asset-layouts/asset-layouts.service.js';
 import { IntegrationDriverRegistry } from './drivers/integration-driver.registry.js';
+import { defaultVisibleToClients } from './drivers/standard-resources.js';
 import type { RecommendedDestination } from './drivers/integration-driver.js';
 import { minimalRecommendation, type AuditMeta } from './integrations.service.js';
 
 interface WantedField {
   name: string;
   slug: string;
+  sourceField: string;
   fieldType: FieldType;
   showInTable: boolean;
   options: Record<string, unknown>;
@@ -35,7 +37,7 @@ function matchFieldSpec(
 function standardFieldSpec(fields: DriverStandardField[] | undefined, sourceField: string): WantedField | undefined {
   const spec = fields?.find((field) => field.sourceField === sourceField);
   return spec
-    ? { name: spec.label, slug: spec.sourceField, fieldType: spec.fieldType, showInTable: false, options: {} }
+    ? { name: spec.label, slug: spec.sourceField, sourceField: spec.sourceField, fieldType: spec.fieldType, showInTable: false, options: {} }
     : undefined;
 }
 
@@ -95,7 +97,7 @@ export class IntegrationMatchFieldService {
         fieldType: wanted.fieldType,
         isRequired: false,
         isUniquePerCompany: false,
-        visibleToClients: true,
+        visibleToClients: defaultVisibleToClients(wanted.sourceField),
         isPrimary: false,
         showInTable: wanted.showInTable,
         options: wanted.options,

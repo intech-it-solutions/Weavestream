@@ -32,7 +32,7 @@ Inactive clients, sites and users are not synced. One that becomes inactive goes
 3. In Weavestream, add a HaloPSA integration. Enter the **Base URL** (https; a bare host such as `example.halopsa.com` is saved as https, `http` is refused), the **Tenant** if your Halo uses one, the **Client ID** and the **Client Secret**.
 4. Press **Test connection**, then **Check setup**.
 5. Open **Organizations** and map your clients (below).
-6. Open **Map layouts**. Map Users to **People** on **Email**, Sites to **Sites** on **Halo site ID**, and map **Entra object ID** in both Halo and Microsoft 365.
+6. Open **Map layouts**. Map Users to **People** on **Email**, Sites to **Sites** on **Halo site ID**, and map **Entra object ID** in both Halo and Microsoft 365. New **Entra object ID** and **Halo site ID** fields start hidden from client users; existing fields are not changed.
 7. Press **Dry run**, then **Run sync now**. Enable **User sites** once Sites and Users have synced.
 
 Changing the base URL or the tenant asks for the credentials again, so a saved secret is never sent to another host.
