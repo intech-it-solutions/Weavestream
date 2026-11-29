@@ -153,6 +153,32 @@ describe('recordAssetVersion', () => {
     );
   });
 
+  it('a create runs four statements: version 1 has nothing to prune', async () => {
+    const tx = makeTx({ max: null });
+    await recordAssetVersion(tx as never, {
+      companyId: COMPANY,
+      assetId: ASSET,
+      previous: null,
+      changedBy: null,
+    });
+    const { asset, assetFieldValue, assetVersion } = tx;
+    const mocks = [asset, assetFieldValue, assetVersion].flatMap((m) => Object.values(m) as jest.Mock[]);
+    expect([...mocks, tx.$executeRaw].reduce((n, m) => n + m.mock.calls.length, 0)).toBe(4);
+    expect(assetVersion.create).toHaveBeenCalledTimes(1);
+    expect(tx.$executeRaw).not.toHaveBeenCalled();
+  });
+
+  it('prunes from version 2 on, a baseline included', async () => {
+    const tx = makeTx({ max: null });
+    await recordAssetVersion(tx as never, {
+      companyId: COMPANY,
+      assetId: ASSET,
+      previous: prev,
+      changedBy: null,
+    });
+    expect(tx.$executeRaw).toHaveBeenCalledTimes(1);
+  });
+
   it('writes nothing when the normalised state did not change', async () => {
     const tx = makeTx({ max: 3, rows: [{ assetFieldId: F_HOST, value: 'edge-01' }] });
     const out = await recordAssetVersion(tx as never, {

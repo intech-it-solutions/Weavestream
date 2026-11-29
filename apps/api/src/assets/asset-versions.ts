@@ -264,7 +264,9 @@ export async function recordAssetVersion(
     }
     throw error;
   }
-  await enforceVersionCap(tx, companyId, assetId);
+  // Version 1 is the only one its asset has: nothing to prune. This saves a
+  // create (every asset of a first sync page) one statement.
+  if (version > 1) await enforceVersionCap(tx, companyId, assetId);
   return { version, changedFields };
 }
 
