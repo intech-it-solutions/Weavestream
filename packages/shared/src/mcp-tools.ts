@@ -392,10 +392,10 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = [
     },
     run: (api, { companyId: c, ...body }) =>
       api.request('POST', `/companies/${c}/articles`, {
-        // Always false, never left to the server default (which is true).
+        // Always false, never left to the server default (false too).
         // An agent reads text people typed into Weavestream; injected
         // instructions in that text must not be able to publish data to a
-        // company's client users. Publishing stays a human action.
+        // company's client users. Showing it stays a human action.
         body: { ...body, editorMode: 'markdown', visibleToClients: false },
       }),
   }),

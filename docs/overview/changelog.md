@@ -60,7 +60,7 @@ All notable changes to Weavestream are documented here. The format follows [Keep
 
 ### Security
 
-- **Client users reach only a written list of routes.** Everything else is refused, including AI chat, AI apps, API keys, IPAM, expiries, search, related items, tags, stars, exports and version history. Client users are read-only whatever their membership says, see only a company's name and logo, and no longer see domain check details.
+- **Client users reach only a written list of routes.** Everything else is refused, including AI chat, AI apps, API keys, IPAM, expiries, related items, tags, stars, exports and version history. Search is open to them and finds only what they are shown. Client users are read-only whatever their membership says, see only a company's name and logo, and no longer see domain check details.
 - **Files follow the record they belong to.** Client users can open a file only when its record is shown; a file that was in a hidden field stays closed even after version history is redacted or pruned. Photo pages no longer reveal by their size that hidden files exist.
 
 - **Managing accounts follows your own access.** Unless you are a super admin, you can no longer edit, reset or sign out an account that holds platform capabilities or default company access you do not hold (company memberships and password allow-lists are not compared). Creating a user together with a company membership now also needs `MEMBERSHIP_MANAGE` and a step-up confirmation, and giving an account more access, or changing it from a client user, voids setup links that someone else issued for it. See [Who can manage which account](/guides/permissions/#who-can-manage-which-account).
