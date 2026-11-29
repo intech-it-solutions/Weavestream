@@ -250,6 +250,8 @@ export function ArticleForm({
   // the article before proposing again.
   const revisionRef = useRef<number | null>(article?.revision ?? null);
   const getRevision = useCallback((): number | null => revisionRef.current, []);
+  /** The revision the last AI apply was made on. */
+  const appliedOn = useRef(0);
   const autoSaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const onBeforeAiApply = useCallback(() => {
     // Cancel any debounced autosave so the user-visible state and
@@ -292,11 +294,24 @@ export function ArticleForm({
     setLastSavedAt(new Date());
     // The apply bumped the server-side revision and this form didn't
     // see the response — the basis is unknowable until the page data
-    // refreshes, so stop claiming one.
+    // refreshes (below), so stop claiming one.
+    if (revisionRef.current !== null) appliedOn.current = revisionRef.current;
     revisionRef.current = null;
+    // A tick was one of the unsaved edits the apply replaced.
+    setVisibleToClients(liveVisibleRef.current);
   },
     [setDirty],
   );
+  // The card refreshes the page after an apply: take revision and flag from
+  // the first article data newer than what the apply was made on.
+  const refreshedRevision = article?.revision;
+  const refreshedVisible = article?.visibleToClients;
+  useEffect(() => {
+    if (refreshedRevision === undefined || refreshedVisible === undefined) return;
+    if (revisionRef.current !== null || refreshedRevision <= appliedOn.current) return;
+    revisionRef.current = refreshedRevision;
+    adoptLiveFlag(refreshedVisible);
+  }, [refreshedRevision, refreshedVisible, adoptLiveFlag]);
   useChatPageContext({
     companyId,
     articleId: article?.id ?? null,

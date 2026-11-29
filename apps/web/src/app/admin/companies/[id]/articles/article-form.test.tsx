@@ -1004,6 +1004,53 @@ describe('ArticleForm client visibility', () => {
     }
   });
 
+  describe('after an AI apply', () => {
+    const form = (over: Partial<ArticleDetail>) => (
+      <ArticleForm
+        companyId="company-1" companyLabel="Acme" mode="edit" folders={folders} autosaveEnabled={false}
+        article={{ ...article, ...over } as ArticleDetail} defaultEditorMode="tiptap"
+      />
+    );
+    const context = () =>
+      (useChatPageContext as jest.Mock).mock.calls.at(-1)![0] as {
+        getRevision: () => number | null;
+        onAfterAiApply: (c: object) => void;
+      };
+    const apply = () => act(() => context().onAfterAiApply({ title: 'From chat', markdown: 'Body', bodyKind: 'rewrite' }));
+
+    it('takes revision and flag from the refreshed article, so a tick can be published', async () => {
+      mockApiFetch.mockResolvedValue(ok);
+      const { rerender } = render(form({ visibleToClients: false }));
+      fireEvent.click(box());
+      apply();
+      // The tick was an unsaved edit the apply replaced.
+      expect(box()).not.toBeChecked();
+      expect(context().getRevision()).toBeNull();
+      // A refresh that left before the apply brings nothing new.
+      rerender(form({ visibleToClients: false, updatedAt: '2026-07-30T12:00:01.000Z' }));
+      expect(context().getRevision()).toBeNull();
+      rerender(form({ visibleToClients: false, revision: 8 }));
+      expect(context().getRevision()).toBe(8);
+      fireEvent.click(box());
+      publish();
+      await waitFor(() => expect(mockApiFetch).toHaveBeenCalledTimes(1));
+      expect(bodyOf(0)).toMatchObject({ visibleToClients: true, loadedRevision: 8 });
+    });
+
+    it('shows the true flag when it changed meanwhile', () => {
+      const { rerender } = render(form({ visibleToClients: true }));
+      apply();
+      rerender(form({ visibleToClients: false, revision: 8 }));
+      expect(box()).not.toBeChecked();
+    });
+
+    it('a refresh without an apply does not make the form current', () => {
+      const { rerender } = render(form({ visibleToClients: false }));
+      rerender(form({ visibleToClients: false, revision: 8 }));
+      expect(context().getRevision()).toBe(3);
+    });
+  });
+
   it('a new article sends a tick with Publish only, marked as coming from a current form', async () => {
     mockApiFetch.mockResolvedValue({ ok: false, status: 500, problem: undefined } as never);
     open({}, 'create');
