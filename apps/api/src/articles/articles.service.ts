@@ -200,11 +200,6 @@ export interface SerializedArticle {
    * which has no published version to revert to.
    */
   isPublished: boolean;
-  /**
-   * Staff only, on a published article with a draft: the client visibility
-   * Publish would apply. `visibleToClients` is what clients see now.
-   */
-  draftVisibleToClients?: boolean;
   /** Safe, tenant-scoped reconstruction provenance for this exact article. */
   provenance: IntegrationTargetProvenance[];
   /**
@@ -531,16 +526,14 @@ export class ArticlesService {
     // The article row's `visibleToClients` is the gate every client read
     // path checks (list, detail, search trigger, relations, uploads, AI
     // tools). A never-published draft keeps it false so clients cannot
-    // see it; the author's choice is stored on the draft row and applied
-    // by Publish (see `update`).
-    const intendedVisible = normalized.visibleToClients ?? false;
+    // see it; only a Publish that says so turns it on (see `update`).
     const data = {
       ...(opts?.id ? { id: opts.id } : {}),
       companyId,
       folderId: normalized.folderId ?? null,
       title: normalized.title,
       slug,
-      visibleToClients: asDraft ? false : intendedVisible,
+      visibleToClients: !asDraft && normalized.visibleToClients === true,
       createdBy: actor.id,
       updatedBy: actor.id,
       ...body,
@@ -566,7 +559,6 @@ export class ArticlesService {
           version: 1,
           isDraft: asDraft,
           ...this.versionRowBodyFromArticle(row),
-          visibleToClients: intendedVisible,
           changedFields: [...VERSIONED_FIELDS],
           changedBy: actor.id,
           changeReason: asDraft ? 'initial draft' : 'initial version',
@@ -601,8 +593,6 @@ export class ArticlesService {
     // article's only, never-published draft.
     out.hasDraft = asDraft;
     out.isPublished = !asDraft;
-    // Staff see the visibility the article will have once published.
-    out.visibleToClients = intendedVisible;
     if (htmlSanitization) out.htmlSanitization = htmlSanitization;
     await this.hydrateActors([out]);
     return out;
@@ -805,47 +795,19 @@ export class ArticlesService {
       // state: Publish runs through this same method, so a draft write
       // queued behind it sees the published row and cannot re-hide it.
       // Tenant scope rides the WHERE (raw SQL skips the middleware).
-      // The client flag is read under the lock: a draft that turns it on
-      // must say so in its `changedFields`, which `discardDraft` relies on.
       const [locked] = await this.lockArticle(tx, companyId, id);
       if (!locked) throw new NotFoundException();
 
-      // The live row's `visibleToClients` is the client gate. A draft write
-      // can only turn it off (at once); turning it on is held on the draft
-      // row until a person presses Publish. A never-published article stays
-      // hidden until then.
-      const pendingDraft = await tx.articleVersion.findFirst({
-        where: { articleId: id, companyId, isDraft: true },
-        select: { visibleToClients: true },
-      });
-      const unpublished =
-        pendingDraft !== null &&
-        (await tx.articleVersion.count({
-          where: { articleId: id, companyId, isDraft: false },
-        })) === 0;
-      const held = pendingDraft?.visibleToClients ?? locked.visibleToClients;
-      // An applied chat proposal (`opts`), an API key or an AI app changes
-      // text: it never carries out a tick someone left on the draft.
-      const keepsFlag = !isDraftWrite && (opts !== undefined || isProgrammatic(actor));
-      const intendedVisible =
-        input.visibleToClients ?? (keepsFlag ? locked.visibleToClients : held);
-      const turnsOn = intendedVisible && !(isDraftWrite ? held : locked.visibleToClients);
-      // Showing it must come from a form that has seen the current state. An
-      // explicit tick needs the revision (a tab from before the flag's reset
-      // sends none); carrying out a held tick only checks one that is sent.
-      if (
-        turnsOn &&
-        (input.visibleToClients === true || input.loadedRevision !== undefined) &&
-        input.loadedRevision !== locked.revision
-      ) {
-        throw new ConflictException(STALE_VISIBILITY);
-      }
-      const liveVisible = isDraftWrite
-        ? !unpublished && locked.visibleToClients && intendedVisible
-        : intendedVisible;
-      if (liveVisible !== locked.visibleToClients) {
-        data.visibleToClients = liveVisible;
-        data.revision = { increment: 1 };
+      // The live row's `visibleToClients` is the client gate. Any write can
+      // turn it off; a draft write never turns it on, and keeps nothing for
+      // later. Only a Publish that says so itself, from a form that has seen
+      // the current state, turns it on (a tab from before the flag's reset
+      // sends no revision).
+      if (input.visibleToClients === false) {
+        data.visibleToClients = false;
+      } else if (input.visibleToClients === true && !isDraftWrite && !locked.visibleToClients) {
+        if (input.loadedRevision !== locked.revision) throw new ConflictException(STALE_VISIBILITY);
+        data.visibleToClients = true;
       }
 
       const guarded = opts?.expectedRevision !== undefined;
@@ -887,21 +849,11 @@ export class ArticlesService {
       // path which always saves explicitly) reports no field change yet
       // must still promote/clear that draft. Skipping it here is what
       // left an article stuck showing "draft in progress" after saving.
-      // A draft write never turns the live flag on (held) and never moves it
-      // on an unpublished article, so such an edit shows up only as a change
-      // of the intended value.
-      if (isDraftWrite && held !== intendedVisible && !changedFields.includes('visibleToClients')) {
-        changedFields.push('visibleToClients');
-      }
-
       if (changedFields.length === 0 && !(existingDraft && !isDraftWrite)) {
         return { updated, versionKind: null as 'draft' | 'publish' | null };
       }
 
-      const versionBody = {
-        ...this.versionRowBodyFromArticle(updated),
-        ...(isDraftWrite ? { visibleToClients: intendedVisible } : {}),
-      };
+      const versionBody = this.versionRowBodyFromArticle(updated);
 
       if (isDraftWrite) {
         // Autosave path: coalesce successive PATCHes into a single
@@ -2371,27 +2323,11 @@ export class ArticlesService {
         isDraft: true,
         articleId: { in: items.map((i) => i.id) },
       },
-      select: { articleId: true, visibleToClients: true },
-    });
-    if (drafts.length === 0) return;
-    // Which drafted rows were ever published — the rest are pinned
-    // hidden, so show staff their intended visibility (as detail does).
-    const published = await this.prisma.articleVersion.findMany({
-      where: {
-        companyId,
-        isDraft: false,
-        articleId: { in: drafts.map((d) => d.articleId) },
-      },
       select: { articleId: true },
-      distinct: ['articleId'],
     });
-    const wasPublished = new Set(published.map((p) => p.articleId));
-    const draftById = new Map(drafts.map((d) => [d.articleId, d]));
+    const drafted = new Set(drafts.map((d) => d.articleId));
     for (const item of items) {
-      const draft = draftById.get(item.id);
-      if (!draft) continue;
-      item.hasDraft = true;
-      if (!wasPublished.has(item.id)) item.visibleToClients = draft.visibleToClients;
+      if (drafted.has(item.id)) item.hasDraft = true;
     }
   }
 
@@ -2410,27 +2346,14 @@ export class ArticlesService {
   private async resolveDraftState(
     companyId: string,
     articleId: string,
-  ): Promise<{
-    hasDraft: boolean;
-    isPublished: boolean;
-    visibleToClients?: boolean;
-    draftVisibleToClients?: boolean;
-  }> {
+  ): Promise<{ hasDraft: boolean; isPublished: boolean }> {
     const rows = await this.prisma.articleVersion.findMany({
       where: { articleId, companyId },
-      select: { isDraft: true, visibleToClients: true },
+      select: { isDraft: true },
     });
-    const draft = rows.find((r) => r.isDraft);
-    const isPublished = rows.some((r) => !r.isDraft);
     return {
-      hasDraft: draft !== undefined,
-      isPublished,
-      // A never-published article's live row is pinned to hidden (the
-      // client gate); report the visibility it will get on Publish.
-      // Client users never reach such a row, so this only shows staff.
-      ...(!isPublished && draft ? { visibleToClients: draft.visibleToClients } : {}),
-      // On a published article, what Publish would make it.
-      ...(isPublished && draft ? { draftVisibleToClients: draft.visibleToClients } : {}),
+      hasDraft: rows.some((r) => r.isDraft),
+      isPublished: rows.some((r) => !r.isDraft),
     };
   }
 
@@ -2522,10 +2445,9 @@ export class ArticlesService {
     draft: ArticleVersion,
     updatedBy: string,
   ): Prisma.ArticleUncheckedUpdateManyInput {
-    // An autosave writes the client flag to the live row before anyone
-    // publishes it, and the last published version can predate a hide that
-    // wrote no version (migration 0104, un-archive). So a draft that touched
-    // the flag reverts to hidden, even if it only put back what was there.
+    // The last published version can predate a hide that wrote no version
+    // (migration 0104, un-archive), so the flag never comes from it. A draft
+    // that touched the flag hid the article, and it stays hidden.
     const keepShown = v.visibleToClients && !draft.changedFields.includes('visibleToClients');
     return {
       title: v.title,

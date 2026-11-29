@@ -884,39 +884,137 @@ describe('ArticleForm client visibility', () => {
     expect(bodyOf(1).loadedRevision).toBe(4);
   });
 
-  it('sends a changed flag until it is saved, then no more', async () => {
-    mockApiFetch.mockResolvedValueOnce({ ok: false, status: 409, problem: undefined } as never).mockResolvedValue(ok);
+  const box = () => screen.getByLabelText('Visible to clients');
+  const publish = () => fireEvent.click(screen.getByRole('button', { name: 'Publish' }));
+  const ready = () => waitFor(() => expect(screen.getByRole('button', { name: 'Draft options' })).toBeEnabled());
+  const APPLIES = 'Applies when you press Publish.';
+
+  it('keeps a tick in the form, says so, and sends it only with Publish', async () => {
+    mockApiFetch.mockResolvedValue({ ok: true, status: 200, data: { revision: 4, hasDraft: true, visibleToClients: false } } as never);
     open({ visibleToClients: false });
-    fireEvent.click(screen.getByLabelText('Visible to clients'));
+    expect(screen.queryByText(APPLIES)).not.toBeInTheDocument();
+    fireEvent.click(box());
+    expect(screen.getByText(APPLIES)).toBeInTheDocument();
+    expect(screen.getByText('unsaved')).toBeInTheDocument();
+    typeTitle('Text');
     saveDraft();
     await waitFor(() => expect(mockApiFetch).toHaveBeenCalledTimes(1));
-    expect(bodyOf(0).visibleToClients).toBe(true);
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Draft options' })).toBeEnabled());
-    saveDraft();
+    expect(bodyOf(0)).toMatchObject({ title: 'Text', draft: true });
+    expect(bodyOf(0)).not.toHaveProperty('visibleToClients');
+    await ready();
+    expect(box()).toBeChecked();
+    expect(screen.getByText(APPLIES)).toBeInTheDocument();
+    expect(screen.getByText('unsaved')).toBeInTheDocument();
+    publish();
     await waitFor(() => expect(mockApiFetch).toHaveBeenCalledTimes(2));
-    expect(bodyOf(1).visibleToClients).toBe(true);
+    expect(bodyOf(1)).toMatchObject({ visibleToClients: true, loadedRevision: 4 });
+    expect(bodyOf(1)).not.toHaveProperty('draft');
+  });
+
+  it('a tick alone is nothing to save as a draft, and Cancel asks before dropping it', async () => {
+    open({ visibleToClients: false });
+    fireEvent.click(box());
+    saveDraft();
+    await waitFor(() => expect(mockToastPush).toHaveBeenCalledWith('No changes to save as a draft', 'ok'));
+    expect(mockApiFetch).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.getByRole('dialog')).toBeInTheDocument());
+    expect(mockPush).not.toHaveBeenCalled();
+  });
+
+  it('autosave does not send a tick', async () => {
+    jest.useFakeTimers();
+    try {
+      mockApiFetch.mockResolvedValue(ok);
+      render(
+        <ArticleForm
+          companyId="company-1" companyLabel="Acme" mode="edit" folders={folders} autosaveEnabled
+          article={{ ...article, visibleToClients: false } as ArticleDetail} defaultEditorMode="tiptap"
+        />,
+      );
+      fireEvent.click(box());
+      typeTitle('Typed');
+      await act(async () => { await jest.advanceTimersByTimeAsync(5000); });
+      expect(mockApiFetch).toHaveBeenCalledTimes(1);
+      expect(bodyOf(0)).toMatchObject({ draft: true });
+      expect(bodyOf(0)).not.toHaveProperty('visibleToClients');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('sends an untick with the draft until it is saved, then no more', async () => {
+    mockApiFetch
+      .mockResolvedValueOnce({ ok: false, status: 409, problem: undefined } as never)
+      .mockResolvedValue({ ok: true, status: 200, data: { revision: 4, hasDraft: true, visibleToClients: false } } as never);
+    open({ visibleToClients: true });
+    fireEvent.click(box());
+    expect(screen.queryByText(APPLIES)).not.toBeInTheDocument();
+    for (const n of [1, 2]) {
+      saveDraft();
+      await waitFor(() => expect(mockApiFetch).toHaveBeenCalledTimes(n));
+      expect(bodyOf(n - 1)).toMatchObject({ visibleToClients: false, draft: true });
+      await ready();
+    }
     await waitFor(() => expect(screen.getByText('draft')).toBeInTheDocument());
     typeTitle('More text');
     saveDraft();
     await waitFor(() => expect(mockApiFetch).toHaveBeenCalledTimes(3));
     expect(bodyOf(2)).not.toHaveProperty('visibleToClients');
+    // Ticking it again now waits for Publish.
+    await ready();
+    fireEvent.click(box());
+    expect(screen.getByText(APPLIES)).toBeInTheDocument();
   });
 
-  it('shows what Publish would do when a draft holds a tick', () => {
-    open({ visibleToClients: false, draftVisibleToClients: true, hasDraft: true });
-    expect(screen.getByLabelText('Visible to clients')).toBeChecked();
+  it('follows a flag someone else changed, and never sends it back', async () => {
+    mockApiFetch.mockResolvedValue({ ok: true, status: 200, data: { revision: 9, hasDraft: true, visibleToClients: false } } as never);
+    open({ visibleToClients: true });
+    typeTitle('Text');
+    saveDraft();
+    await waitFor(() => expect(box()).not.toBeChecked());
+    publish();
+    await waitFor(() => expect(mockApiFetch).toHaveBeenCalledTimes(2));
+    expect(bodyOf(1)).not.toHaveProperty('visibleToClients');
   });
 
-  it('a new article sends the flag only when ticked, marked as coming from a current form', async () => {
+  it('a Publish queued behind a save never sends a flag nobody chose', async () => {
+    jest.useFakeTimers();
+    try {
+      let finish!: (v: never) => void;
+      mockApiFetch.mockReturnValueOnce(new Promise((r) => { finish = r as never; }) as never).mockResolvedValue(ok);
+      render(
+        <ArticleForm
+          companyId="company-1" companyLabel="Acme" mode="edit" folders={folders} autosaveEnabled
+          article={{ ...article, visibleToClients: true } as ArticleDetail} defaultEditorMode="tiptap"
+        />,
+      );
+      typeTitle('Text');
+      await act(async () => { await jest.advanceTimersByTimeAsync(5000); });
+      publish();
+      await act(async () => {
+        // Hidden by someone else meanwhile: the autosave says so.
+        finish({ ok: true, status: 200, data: { revision: 9, hasDraft: true, visibleToClients: false } } as never);
+      });
+      expect(mockApiFetch).toHaveBeenCalledTimes(2);
+      expect(bodyOf(1)).not.toHaveProperty('draft');
+      expect(bodyOf(1)).not.toHaveProperty('visibleToClients');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('a new article sends a tick with Publish only, marked as coming from a current form', async () => {
     mockApiFetch.mockResolvedValue({ ok: false, status: 500, problem: undefined } as never);
     open({}, 'create');
     typeTitle('New');
+    fireEvent.click(box());
+    expect(screen.getByText(APPLIES)).toBeInTheDocument();
     saveDraft();
     await waitFor(() => expect(mockApiFetch).toHaveBeenCalledTimes(1));
     expect(bodyOf(0)).not.toHaveProperty('visibleToClients');
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Draft options' })).toBeEnabled());
-    fireEvent.click(screen.getByLabelText('Visible to clients'));
-    saveDraft();
+    await ready();
+    publish();
     await waitFor(() => expect(mockApiFetch).toHaveBeenCalledTimes(2));
     expect(bodyOf(1)).toMatchObject({ visibleToClients: true, loadedRevision: 0 });
   });

@@ -124,9 +124,10 @@ export const updateArticleSchema = z
     htmlSource: htmlSourceSchema.optional(),
     excerpt: z.string().max(1000).nullable().optional(),
     visibleToClients: z.boolean().optional(),
-    // The `revision` the editor loaded. Needed to turn `visibleToClients`
-    // on: without it, or with another, the write is refused (409). Nothing
-    // else in the write is checked against it.
+    // The `revision` the editor loaded. Needed for a Publish that turns
+    // `visibleToClients` on: without it, or with another, the write is
+    // refused (409). Nothing else in the write is checked against it. A
+    // draft write never turns the flag on.
     loadedRevision: z.number().int().min(0).optional(),
     // When `true`, the API coalesces this write into the article's
     // single rolling draft `ArticleVersion` row instead of producing
@@ -291,8 +292,6 @@ export const articleDetailSchema = articleSummarySchema.extend({
    * Readers must still render it through the shared DOMPurify layer.
    */
   htmlSource: z.string().nullable(),
-  /** Staff, on a published article with a draft: what Publish would make it. */
-  draftVisibleToClients: z.boolean().optional(),
   contentPlaintext: z.string(),
 });
 

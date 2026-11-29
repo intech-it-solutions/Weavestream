@@ -114,7 +114,7 @@ Articles can be organised into a folder hierarchy:
 To expose an article in the [client portal](/features/client-portal/):
 
 1. Open the article
-2. Toggle **Visible to clients** in the metadata panel. Turning it off works as soon as the draft is saved or autosaved; turning it on waits for **Publish**. If the article changed since you opened it, turning it on is refused and you are asked to reload
+2. Toggle **Visible to clients** in the metadata panel. Turning it off works as soon as the draft is saved or autosaved; turning it on applies only with **Publish** and is not kept in a draft: leave the editor before publishing and you tick it again. If the article changed since you opened it, turning it on is refused and you are asked to reload
 3. Choose **Publish**
 
 With an API key, send `loadedRevision` (the `revision` from the article's detail response) together with `visibleToClients: true`; a `PATCH` that would show a hidden article without it, or with an older one, is refused (409).

@@ -1825,9 +1825,9 @@ describe('ArticlesService', () => {
           articles: [publishedRow({ visibleToClients: false })],
           versions: [v1Row({ visibleToClients: true })],
         });
-        await svc.update(actor(), 'c-1', 'art-1', { visibleToClients: true, draft: true, loadedRevision: articles[0]!.revision } as never, meta());
-        expect(versions.find((v) => v.isDraft)!.changedFields).toContain('visibleToClients');
-        // A later autosave that only changes text keeps the mark.
+        await svc.update(actor(), 'c-1', 'art-1', { title: 'Text', visibleToClients: true, draft: true, loadedRevision: articles[0]!.revision } as never, meta());
+        expect(versions.find((v) => v.isDraft)!.changedFields).not.toContain('visibleToClients');
+        expect(versions.find((v) => v.isDraft)!.visibleToClients).toBe(false);
         await svc.update(actor(), 'c-1', 'art-1', { title: 'More', draft: true } as never, meta());
         await svc.discardDraft(actor(), 'c-1', 'art-1', meta());
         expect(articles[0]!.visibleToClients).toBe(false);
@@ -1869,19 +1869,23 @@ describe('ArticlesService', () => {
         expect(articles[0]!.visibleToClients).toBe(false);
       });
 
-      it('marks a tick against the row as it is under the lock, not an earlier read', async () => {
-        const { svc, prisma, articles, versions } = mkSvc({
+      it('reads the flag and the revision under the lock, not from an earlier read', async () => {
+        const { svc, prisma, articles } = mkSvc({
           articles: [publishedRow({ visibleToClients: true })],
           versions: [v1Row({ visibleToClients: true })],
         });
+        const stale = articles[0]!.revision;
         const realTx = prisma.$transaction.bind(prisma);
         (prisma as { $transaction: typeof realTx }).$transaction = async (fn) => {
-          // Hidden after this autosave read the article, before its transaction.
-          articles[0] = { ...articles[0]!, visibleToClients: false };
+          // Hidden after this save read the article, before its transaction.
+          articles[0] = { ...articles[0]!, visibleToClients: false, revision: stale + 1 };
           return realTx(fn);
         };
-        await svc.update(actor(), 'c-1', 'art-1', { visibleToClients: true, draft: true, loadedRevision: articles[0]!.revision } as never, meta());
-        expect(versions.find((v) => v.isDraft)?.changedFields).toContain('visibleToClients');
+        const publish = { title: 'Typed', visibleToClients: true, loadedRevision: stale };
+        await expect(svc.update(actor(), 'c-1', 'art-1', publish as never, meta())).rejects.toBeInstanceOf(ConflictException);
+        // As a draft, the same values save the text and show nothing.
+        await svc.update(actor(), 'c-1', 'art-1', { ...publish, draft: true } as never, meta());
+        expect(articles[0]).toMatchObject({ title: 'Typed', visibleToClients: false });
       });
 
       it('discarding locks the article row, scoped to the company, before reading the draft', async () => {
@@ -1938,63 +1942,53 @@ describe('ArticlesService', () => {
           );
         const client = actor({ role: 'CLIENT_USER' });
 
-        it('holds a tick on the draft until Publish', async () => {
+        it.each([{}, { loadedRevision: undefined }, { loadedRevision: 0 }, { apiKeyId: 'k-1' }])(
+          'never turns the flag on, on the article or on the draft (%p)',
+          async ({ apiKeyId, ...over }: { apiKeyId?: string; loadedRevision?: number }) => {
+            const w = shown(false);
+            const input = { title: 'Text', visibleToClients: true, draft: true, loadedRevision: w.articles[0]!.revision, ...over };
+            await w.svc.update(actor({ apiKeyId }), 'c-1', 'art-1', input as never, meta());
+            expect(w.articles[0]).toMatchObject({ title: 'Text', visibleToClients: false });
+            expect(w.versions.find((v) => v.isDraft)).toMatchObject({ visibleToClients: false });
+            expect((await w.svc.list(client, 'c-1')).items).toEqual([]);
+            expect(await w.svc.getById(actor(), 'c-1', 'art-1')).not.toHaveProperty('draftVisibleToClients');
+            // Nothing was kept for a Publish that does not say so itself.
+            await w.svc.update(actor(), 'c-1', 'art-1', { title: 'Text', loadedRevision: w.articles[0]!.revision } as never, meta());
+            expect(w.articles[0]!.visibleToClients).toBe(false);
+            expect(w.versions.at(-1)).toMatchObject({ isDraft: false, visibleToClients: false });
+          },
+        );
+
+        it('a Publish that carries the tick and the current revision shows it', async () => {
           const w = shown(false);
-          await tick(w);
-          expect(w.articles[0]!.visibleToClients).toBe(false);
-          expect(w.versions.find((v) => v.isDraft)).toMatchObject({ visibleToClients: true });
-          expect((await w.svc.list(client, 'c-1')).items).toEqual([]);
-          // A text autosave that says nothing about the flag keeps the tick held.
           await w.svc.update(actor(), 'c-1', 'art-1', { title: 'Text', draft: true } as never, meta());
-          expect(w.articles[0]!.visibleToClients).toBe(false);
-          expect(w.versions.find((v) => v.isDraft)).toMatchObject({ visibleToClients: true });
-          await w.svc.update(actor(), 'c-1', 'art-1', { title: 'Text', loadedRevision: w.articles[0]!.revision } as never, meta());
+          await tick(w, { draft: undefined });
           expect(w.articles[0]!.visibleToClients).toBe(true);
-          expect(w.versions.filter((v) => !v.isDraft).at(-1)).toMatchObject({ visibleToClients: true });
+          expect(w.versions.at(-1)).toMatchObject({ isDraft: false, visibleToClients: true });
         });
 
-        it('tells staff what Publish would do, apart from what clients see now', async () => {
-          const w = shown(false);
-          await tick(w);
-          expect(await w.svc.getById(actor(), 'c-1', 'art-1')).toMatchObject({
-            visibleToClients: false,
-            draftVisibleToClients: true,
-          });
-        });
-
-        it('applies an untick at once', async () => {
+        it('an untick hides at once, on the article and on the draft, and nothing but Publish brings it back', async () => {
           const w = shown(true);
+          await w.svc.update(actor(), 'c-1', 'art-1', { title: 'Text', draft: true } as never, meta());
           await w.svc.update(actor(), 'c-1', 'art-1', { visibleToClients: false, draft: true } as never, meta());
           expect(w.articles[0]!.visibleToClients).toBe(false);
-        });
-
-        it('discarding a held tick leaves it hidden', async () => {
-          const w = shown(false);
-          await tick(w);
-          await w.svc.discardDraft(actor(), 'c-1', 'art-1', meta());
+          expect(w.versions.find((v) => v.isDraft)).toMatchObject({ visibleToClients: false });
+          await tick(w, { title: 'More' });
+          expect(w.articles[0]!.visibleToClients).toBe(false);
+          expect(w.versions.find((v) => v.isDraft)).toMatchObject({ visibleToClients: false });
+          await w.svc.update(actor(), 'c-1', 'art-1', { title: 'More' } as never, meta());
           expect(w.articles[0]!.visibleToClients).toBe(false);
         });
 
         it.each([
           ['no revision (a tab from before the deploy)', undefined],
+          ['a null revision', null],
           ['an older revision', 0],
-        ])('refuses a tick from %s, as a draft or as Publish, and writes nothing', async (_n, loadedRevision) => {
-          for (const draft of [true, undefined]) {
-            const w = shown(false);
-            await expect(tick(w, { title: 'Typed', draft, loadedRevision })).rejects.toBeInstanceOf(ConflictException);
-            expect(w.articles[0]).toMatchObject({ title: 'Original', visibleToClients: false });
-            expect(w.versions).toHaveLength(1);
-          }
-        });
-
-        it('refuses to publish a held tick from a stale tab', async () => {
+        ])('refuses a Publish with a tick from %s, and writes nothing', async (_n, loadedRevision) => {
           const w = shown(false);
-          const stale = w.articles[0]!.revision;
-          await tick(w);
-          await expect(
-            w.svc.update(actor(), 'c-1', 'art-1', { title: 'Old tab', loadedRevision: stale } as never, meta()),
-          ).rejects.toBeInstanceOf(ConflictException);
-          expect(w.articles[0]!.visibleToClients).toBe(false);
+          await expect(tick(w, { title: 'Typed', draft: undefined, loadedRevision })).rejects.toBeInstanceOf(ConflictException);
+          expect(w.articles[0]).toMatchObject({ title: 'Original', visibleToClients: false });
+          expect(w.versions).toHaveLength(1);
         });
 
         it('an untick needs no revision', async () => {
@@ -2019,7 +2013,7 @@ describe('ArticlesService', () => {
           expect(w.articles[0]!.revision).toBeGreaterThan(unticked);
         });
 
-        it('an applied chat proposal publishes the text, never a held tick', async () => {
+        it('an applied chat proposal publishes the text, never a tick sent with a draft', async () => {
           const w = shown(false);
           await tick(w);
           await w.svc.update(actor(), 'c-1', 'art-1', { title: 'From chat' } as never, meta(), {
@@ -2639,14 +2633,13 @@ describe('never-published drafts — "Save draft" on a new article (#117)', () =
     const created = await createDraft(svc, { visibleToClients: true });
     const client = actor({ role: 'CLIENT_USER' });
 
-    // The live row is the client gate: pinned hidden. The intent is kept
-    // on the draft row and reported to staff.
+    // A draft holds no tick: nothing about the article says shown.
     expect(articles.find((a) => a.id === created.id)!.visibleToClients).toBe(false);
-    expect(versions[0]!.visibleToClients).toBe(true);
-    expect(created.visibleToClients).toBe(true);
-    expect((await svc.getById(actor(), 'c-1', created.id)).visibleToClients).toBe(true);
+    expect(versions[0]!.visibleToClients).toBe(false);
+    expect(created.visibleToClients).toBe(false);
+    expect((await svc.getById(actor(), 'c-1', created.id)).visibleToClients).toBe(false);
     const staffRow = (await svc.list(actor(), 'c-1')).items.find((i) => i.id === created.id)!;
-    expect(staffRow).toMatchObject({ hasDraft: true, visibleToClients: true });
+    expect(staffRow).toMatchObject({ hasDraft: true, visibleToClients: false });
 
     expect((await svc.list(client, 'c-1')).items.map((i) => i.id)).not.toContain(created.id);
     await expect(svc.getById(client, 'c-1', created.id)).rejects.toBeInstanceOf(NotFoundException);
@@ -2656,13 +2649,17 @@ describe('never-published drafts — "Save draft" on a new article (#117)', () =
     expect(articles.find((a) => a.id === created.id)!.visibleToClients).toBe(false);
     expect((await svc.list(client, 'c-1')).items.map((i) => i.id)).not.toContain(created.id);
 
-    // Publish applies the intended visibility.
-    await svc.update(actor(), 'c-1', created.id, { title: 'Ready' }, meta());
-    expect(articles.find((a) => a.id === created.id)!.visibleToClients).toBe(true);
+    // Publish without the flag keeps it hidden; with it, the revision is needed.
+    const row = () => articles.find((a) => a.id === created.id)!;
+    const publish = { title: 'Ready', visibleToClients: true };
+    await expect(svc.update(actor(), 'c-1', created.id, publish, meta())).rejects.toBeInstanceOf(ConflictException);
+    expect(row().visibleToClients).toBe(false);
+    await svc.update(actor(), 'c-1', created.id, { ...publish, loadedRevision: row().revision }, meta());
+    expect(row().visibleToClients).toBe(true);
     expect((await svc.list(client, 'c-1')).items.map((i) => i.id)).toContain(created.id);
   });
 
-  it('a visibility-only Save draft records the new intent on the draft row', async () => {
+  it('a first Publish that does not name the flag stays hidden, whatever Save draft sent', async () => {
     const { svc, articles, versions } = setup();
     const created = await createDraft(svc);
 
@@ -2670,7 +2667,7 @@ describe('never-published drafts — "Save draft" on a new article (#117)', () =
       actor(),
       'c-1',
       created.id,
-      { visibleToClients: false, draft: true },
+      { visibleToClients: true, loadedRevision: articles[0]!.revision, draft: true },
       meta(),
     );
     expect(out).toMatchObject({ hasDraft: true, isPublished: false, visibleToClients: false });
@@ -2678,7 +2675,6 @@ describe('never-published drafts — "Save draft" on a new article (#117)', () =
     expect(versions[0]!.visibleToClients).toBe(false);
     expect(articles.find((a) => a.id === created.id)!.visibleToClients).toBe(false);
 
-    // Publishing without a visibility field keeps the recorded intent.
     await svc.update(actor(), 'c-1', created.id, { title: 'Internal only' }, meta());
     expect(articles.find((a) => a.id === created.id)!.visibleToClients).toBe(false);
     expect(versions[0]).toMatchObject({ isDraft: false, visibleToClients: false });
@@ -2706,9 +2702,10 @@ describe('never-published drafts — "Save draft" on a new article (#117)', () =
     expect(row().visibleToClients).toBe(false);
   });
 
-  it('un-archiving clears the tick held on the draft, so the next Publish stays hidden', async () => {
+  it('un-archiving clears a tick an older release left on the draft, so the next Publish stays hidden', async () => {
     const { svc, articles, versions } = setup();
-    const created = await createDraft(svc, { visibleToClients: true });
+    const created = await createDraft(svc);
+    versions[0]!.visibleToClients = true;
     await svc.archive(actor(), 'c-1', created.id, meta());
     const restored = await svc.restore(actor(), 'c-1', created.id, meta());
     expect(restored.visibleToClients).toBe(false);
@@ -2729,7 +2726,8 @@ describe('never-published drafts — "Save draft" on a new article (#117)', () =
     (prisma as { $transaction: typeof realTx }).$transaction = async (fn) => {
       if (!raced) {
         raced = true;
-        await svc.update(actor(), 'c-1', created.id, { title: 'Published' }, meta());
+        const loadedRevision = articles.find((a) => a.id === created.id)!.revision;
+        await svc.update(actor(), 'c-1', created.id, { title: 'Published', visibleToClients: true, loadedRevision }, meta());
       }
       return realTx(fn);
     };

@@ -115,16 +115,20 @@ export function ArticleForm({
   const [folderId, setFolderId] = useState<string | null>(
     article?.folderId ?? initialFolderId ?? null,
   );
-  // What Publish would make it: a tick saved in a draft is held there, so
-  // the article itself still says hidden.
-  const [visibleToClients, setVisibleToClients] = useState(
-    article?.draftVisibleToClients ?? article?.visibleToClients ?? false,
-  );
-  // The flag is sent only while a change made in this form is unsaved, so a
-  // save of text can never carry a value nobody chose. Counters, like
-  // `editSeq`: a save records the edit it sent.
-  const visibilityEdit = useRef(0);
-  const visibilitySaved = useRef(0);
+  // The flag as the server last reported it, and the box. They differ only
+  // while a change made here is unsaved, so a save of text can never carry a
+  // value nobody chose. A tick lives in this form alone until Publish.
+  const [liveVisible, setLiveVisible] = useState(article?.visibleToClients ?? false);
+  const liveVisibleRef = useRef(liveVisible);
+  const [visibleToClients, setVisibleToClients] = useState(liveVisible);
+  const tickPending = visibleToClients && !liveVisible;
+  /** Take over the server's flag; the box follows unless it was changed here. */
+  const adoptLiveFlag = useCallback((next: boolean) => {
+    const known = liveVisibleRef.current;
+    liveVisibleRef.current = next;
+    setLiveVisible(next);
+    setVisibleToClients((box) => (box === known ? next : box));
+  }, []);
   const [editorMode, setEditorMode] = useState<ArticleEditorMode>(
     article?.editorMode ?? defaultEditorMode,
   );
@@ -158,6 +162,10 @@ export function ArticleForm({
     dirtyRef.current = next;
     setDirtyState(next);
   }, []);
+  // A pending tick is unsaved too, but a draft save does not save it.
+  const unsaved = dirty || tickPending;
+  const tickPendingRef = useRef(tickPending);
+  tickPendingRef.current = tickPending;
   // Bumped on every edit. A save records the value it sent and clears
   // `dirty` only if no edit happened while the request was in flight —
   // otherwise the newer edits would be treated as saved.
@@ -295,7 +303,7 @@ export function ArticleForm({
     title: title || article?.title || 'Untitled article',
     getMarkdown: getEditorMarkdown,
     getRevision,
-    isDirty: dirty,
+    isDirty: unsaved,
     onBeforeAiApply,
     onAfterAiApply,
   });
@@ -343,14 +351,14 @@ export function ArticleForm({
     if (mode !== 'edit') return;
     // A saved draft is kept on leave (see Cancel), so only unsaved
     // local edits are at risk.
-    if (!dirty) return;
+    if (!unsaved) return;
     const handler = (e: BeforeUnloadEvent) => {
       e.preventDefault();
       e.returnValue = '';
     };
     window.addEventListener('beforeunload', handler);
     return () => window.removeEventListener('beforeunload', handler);
-  }, [dirty, mode]);
+  }, [unsaved, mode]);
 
   function canAutosaveBody(): boolean {
     if (editorMode === 'markdown' && !markdownSource.trim()) return false;
@@ -382,11 +390,11 @@ export function ArticleForm({
    * Save-draft PATCHes (omitted otherwise so the server treats it as
    * an explicit Save).
    */
-  function buildBody(forMode: Mode, sentVisibility: number) {
+  function buildBody(forMode: Mode, flag: boolean | undefined) {
     const base = {
       title: title.trim(),
       folderId: forMode === 'create' ? (folderId ?? undefined) : folderId,
-      ...(sentVisibility > visibilitySaved.current ? { visibleToClients } : {}),
+      ...(flag === undefined ? {} : { visibleToClients: flag }),
       // The server shows an article only to a form that has seen its
       // current state.
       ...(forMode === 'create'
@@ -419,10 +427,13 @@ export function ArticleForm({
     // The body is this render's state, so the edit count is taken now
     // too — not when the queued request finally runs.
     const sentSeq = editSeq.current;
-    const sentVisibility = visibilityEdit.current;
+    // Same for the flag: what was chosen here, not what an earlier queued
+    // save may report. Only Publish turns it on.
+    const changed = visibleToClients !== liveVisible && (kind === 'publish' || !visibleToClients);
+    const flag = changed ? visibleToClients : undefined;
     const leavesPage = mode === 'create' || kind === 'publish';
     if (leavesPage) setFormLocked(true);
-    const run = saveQueue.current.then(() => runSubmit(kind, sentSeq, sentVisibility));
+    const run = saveQueue.current.then(() => runSubmit(kind, sentSeq, flag));
     saveQueue.current = run.then(
       () => undefined,
       // A failed save already reported itself; the queue only orders
@@ -454,7 +465,7 @@ export function ArticleForm({
   async function runSubmit(
     kind: 'publish' | 'draft' | 'autosave',
     sentSeq: number,
-    sentVisibility: number,
+    flag: boolean | undefined,
   ): Promise<boolean> {
     const manual = kind !== 'autosave';
     setError(null);
@@ -476,7 +487,7 @@ export function ArticleForm({
       return false;
     }
     if (mode === 'create') {
-      const body = buildBody('create', sentVisibility);
+      const body = buildBody('create', flag);
       if (!body) {
         if (manual) {
           setError('Add some content before publishing.');
@@ -525,7 +536,7 @@ export function ArticleForm({
     if (kind === 'autosave' && !canAutosaveBody()) {
       return false;
     }
-    const payload = buildBody('edit', sentVisibility);
+    const payload = buildBody('edit', flag);
     if (!payload) {
       return false;
     }
@@ -536,6 +547,7 @@ export function ArticleForm({
     if (manual) setSaving(true);
     const res = await apiFetch<{
       revision?: number;
+      visibleToClients?: boolean;
       hasDraft?: boolean;
       htmlSanitization?: HtmlSanitizationReport;
     }>(
@@ -550,7 +562,9 @@ export function ArticleForm({
       setError(problemMessage(res.problem) ?? 'Save failed');
       return false;
     }
-    visibilitySaved.current = Math.max(visibilitySaved.current, sentVisibility);
+    if (typeof res.data?.visibleToClients === 'boolean') {
+      adoptLiveFlag(res.data.visibleToClients);
+    }
     // Track the bumped revision so the chat snapshot's basis claim
     // stays honest across autosaves (WS-030).
     if (typeof res.data?.revision === 'number') {
@@ -694,7 +708,7 @@ export function ArticleForm({
       title: article?.title ?? '',
       archivedAt: article?.archivedAt ?? null,
     },
-    dirty,
+    dirty: unsaved,
   });
   const archiveDialogs = mode === 'edit' && article ? archiveDialogsNode : null;
 
@@ -715,9 +729,10 @@ export function ArticleForm({
         visibleToClients={visibleToClients}
         onVisibilityChange={(next) => {
           setVisibleToClients(next);
-          visibilityEdit.current += 1;
-          markDirty();
+          // Hiding is saved with a draft; a tick waits for Publish.
+          if (liveVisible) markDirty();
         }}
+        tickPending={tickPending}
       />
       {mode === 'edit' && article ? (
         <>
@@ -787,7 +802,7 @@ export function ArticleForm({
     // is offered for discard.
     setAutosaveHeld(true);
     await settleInflight();
-    if (!dirtyRef.current) {
+    if (!dirtyRef.current && !tickPendingRef.current) {
       navigateAway();
       return;
     }
@@ -857,9 +872,9 @@ export function ArticleForm({
             <span className="article-editor-save-status hide-on-narrow">
               {autosaveLabel}
             </span>
-            {dirty && <Tag tone="warn">unsaved</Tag>}
-            {mode === 'edit' && !isPublished && !dirty && <Tag tone="warn">not published</Tag>}
-            {hasServerDraft && isPublished && !dirty && <Tag tone="warn">draft</Tag>}
+            {unsaved && <Tag tone="warn">unsaved</Tag>}
+            {mode === 'edit' && !isPublished && !unsaved && <Tag tone="warn">not published</Tag>}
+            {hasServerDraft && isPublished && !unsaved && <Tag tone="warn">draft</Tag>}
             <Btn
               kind="outline"
               size="md"
@@ -1275,12 +1290,14 @@ function ArticleProperties({
   onFolderChange,
   visibleToClients,
   onVisibilityChange,
+  tickPending,
 }: {
   folders: Array<{ id: string; name: string; depth: number }>;
   folderId: string | null;
   onFolderChange: (next: string | null) => void;
   visibleToClients: boolean;
   onVisibilityChange: (next: boolean) => void;
+  tickPending: boolean;
 }) {
   return (
     <section aria-label="Article properties" className="article-property-list">
@@ -1326,6 +1343,11 @@ function ArticleProperties({
           />
         </label>
       </div>
+      {tickPending && (
+        <div role="status" style={{ color: 'var(--dim)', fontSize: 11.5, lineHeight: 1.5 }}>
+          Applies when you press Publish.
+        </div>
+      )}
     </section>
   );
 }
