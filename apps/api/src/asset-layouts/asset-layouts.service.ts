@@ -24,6 +24,7 @@ import { clientRecordWhere, isClientReader } from '../client-visibility/client-v
 import { allowedCompanyIds } from '../rbac/permission.service.js';
 import type { AuthedUser } from '../common/current-user.decorator.js';
 import { assertStringIdList } from '../common/safe-id-list.js';
+import { isBusyDatabaseError } from '../prisma/prisma-errors.js';
 import { describeError } from '../common/describe-error.js';
 import { getTenantContext } from '@weavestream/shared/server';
 
@@ -34,6 +35,14 @@ const LAYOUT_CHANGED = {
   error: 'LayoutChanged',
   message: 'This layout changed since it was opened here. Reload the page and make your changes again.',
 } as const;
+
+const LAYOUT_BUSY = {
+  error: 'LayoutBusy',
+  message: 'Assets of this type are being changed right now, so nothing was saved. Try again in a moment.',
+} as const;
+
+/** Hiding a field rewrites the search row of every asset of the type. */
+const SAVE_FIELDS_TX = { timeout: 30_000, maxWait: 5_000 };
 
 export interface AuditMeta {
   ip: string;
@@ -696,6 +705,12 @@ export class AssetLayoutsService {
         removedIds.some((id) => existingById.get(id)!.visibleToClients) ||
         updatedAudits.some((u) => (u.from as { visibleToClients?: boolean }).visibleToClients === true);
       if (withdrawn) {
+        // Locked in one order first, so two of these cannot deadlock.
+        await tx.$queryRaw`
+          SELECT 1 FROM "search_index"
+          WHERE "entity_type" = 'asset' AND "layout_id" = ${layoutId}::uuid
+            AND "body_public" <> ''
+          ORDER BY "entity_id" FOR UPDATE`;
         await tx.$executeRaw`
           UPDATE "search_index" SET "body_public" = ''
           WHERE "entity_type" = 'asset' AND "layout_id" = ${layoutId}::uuid
@@ -706,6 +721,10 @@ export class AssetLayoutsService {
         where: { id: layoutId },
         include: { fields: { where: { archivedAt: null }, orderBy: { position: 'asc' } } },
       });
+    }, SAVE_FIELDS_TX).catch((error: unknown): never => {
+      // Rolled back as a whole, so the same save can be sent again.
+      if (isBusyDatabaseError(error)) throw new ConflictException(LAYOUT_BUSY);
+      throw error;
     });
 
     // Emit audit rows outside the transaction but inside the same request.

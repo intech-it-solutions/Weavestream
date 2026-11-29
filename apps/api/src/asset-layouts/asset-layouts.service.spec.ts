@@ -353,11 +353,12 @@ describe('AssetLayoutsService.saveFields search reindex', () => {
         findUniqueOrThrow: jest.fn(async () => makeLayoutRow([existing])),
       },
       $executeRaw: jest.fn(async (_s: TemplateStringsArray, ..._v: unknown[]) => 0),
+      $queryRaw: jest.fn(async (_s: TemplateStringsArray, ..._v: unknown[]) => [] as unknown[]),
     };
     const prisma = {
       assetLayout: { findUnique: jest.fn(async () => makeLayoutRow([existing])) },
       assetFieldValue: { findMany: jest.fn(async () => []) },
-      $transaction: jest.fn(async (fn: (t: typeof tx) => unknown) => fn(tx)),
+      $transaction: jest.fn(async (fn: (t: typeof tx) => unknown, _opts?: object) => fn(tx)),
     };
     const audit = { log: jest.fn() };
     const registry = { get: () => ({ optionsSchema: { safeParse: () => ({ success: true }) } }) };
@@ -368,7 +369,7 @@ describe('AssetLayoutsService.saveFields search reindex', () => {
       registry as never,
       searchIndex as never,
     );
-    return { service, searchIndex, tx, audit };
+    return { service, searchIndex, tx, audit, prisma };
   }
 
   function save(service: AssetLayoutsService, field: MockFieldRow, options: Record<string, unknown>) {
@@ -463,6 +464,44 @@ describe('AssetLayoutsService.saveFields search reindex', () => {
         `UPDATE "search_index" SET "body_public" = '' WHERE "entity_type" = 'asset' AND "layout_id" = ?::uuid AND "body_public" <> ''`,
       );
       expect(values).toEqual(['l-1']);
+      // The rows are locked first, always in the same order.
+      const [lockStrings, ...lockValues] = tx.$queryRaw.mock.calls[0]!;
+      expect(lockStrings.join('?').replace(/\s+/g, ' ').trim()).toBe(
+        `SELECT 1 FROM "search_index" WHERE "entity_type" = 'asset' AND "layout_id" = ?::uuid ` +
+          `AND "body_public" <> '' ORDER BY "entity_id" FOR UPDATE`,
+      );
+      expect(lockValues).toEqual(['l-1']);
+      expect(tx.$queryRaw.mock.invocationCallOrder[0]!).toBeLessThan(tx.$executeRaw.mock.invocationCallOrder[0]!);
+    });
+
+    it('gives the transaction time for a type with many assets, and does not wait long to start', async () => {
+      const field = makeField();
+      const { service, prisma } = harness(field);
+      await put(service, [rowOf(field)], VERSION);
+      expect(prisma.$transaction.mock.calls[0]![1]).toEqual({ timeout: 30_000, maxWait: 5_000 });
+    });
+
+    it.each([
+      ['a transaction that ran out of time', { code: 'P2028' }],
+      ['a write conflict', { code: 'P2034' }],
+      ['a deadlock in a raw statement', { code: 'P2010', meta: { code: '40P01' } }],
+      ['a lock that timed out', { code: 'P2010', meta: { code: '55P03' } }],
+    ])('answers %s with a conflict to try again, and nothing after it runs', async (_n, shape) => {
+      const field = makeField({ visibleToClients: true });
+      const { service, prisma, audit, searchIndex } = harness(field);
+      prisma.$transaction.mockRejectedValue(Object.assign(new Error('db'), shape));
+      const error = await put(service, [rowOf(field, { visibleToClients: false })], VERSION).catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(ConflictException);
+      expect((error as ConflictException).getResponse()).toMatchObject({ error: 'LayoutBusy' });
+      expect(audit.log).not.toHaveBeenCalled();
+      expect(searchIndex.reindexLayout).not.toHaveBeenCalled();
+    });
+
+    it('does not call any other database error a conflict', async () => {
+      const field = makeField();
+      const { service, prisma } = harness(field);
+      prisma.$transaction.mockRejectedValue(Object.assign(new Error('db'), { code: 'P2010', meta: { code: '42P01' } }));
+      await expect(put(service, [rowOf(field)], VERSION)).rejects.toThrow('db');
     });
 
     it('refuses a stale version and writes nothing', async () => {
