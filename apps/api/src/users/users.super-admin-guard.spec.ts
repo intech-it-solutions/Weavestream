@@ -598,6 +598,21 @@ describe('L9: a CLIENT_USER never keeps a FULL membership', () => {
     );
   });
 
+  it('downgrades them too when the edit form sends an empty capability list', async () => {
+    const { svc, prisma } = build(OPERATOR_ROW);
+    prisma.membership.updateMany.mockResolvedValue({ count: 1 });
+    await svc.update(
+      SUPER_ACTOR,
+      'target-1',
+      { role: 'CLIENT_USER', platformCapabilities: [] },
+      META,
+    );
+    expect(prisma.membership.updateMany).toHaveBeenCalledWith({
+      where: { userId: 'target-1', role: 'FULL' },
+      data: { role: 'READONLY' },
+    });
+  });
+
   it('leaves memberships alone for a role change to anything other than CLIENT_USER', async () => {
     const { svc, prisma } = build(userRow({ role: 'CLIENT_USER' }));
     await svc.update(SUPER_ACTOR, 'target-1', { role: 'CONTRACTOR' }, META);

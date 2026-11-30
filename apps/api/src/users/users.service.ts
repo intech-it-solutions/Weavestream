@@ -437,6 +437,7 @@ export class UsersService {
           isActivation: false,
           authorityChanged: false,
           revoked: null,
+          membershipsDowngraded: 0,
         };
       }
 
