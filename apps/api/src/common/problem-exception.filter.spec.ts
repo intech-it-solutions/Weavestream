@@ -225,3 +225,94 @@ describe('ProblemExceptionFilter: redaction cost and punctuation', () => {
     expect(detailFor(message)).toBe(expected);
   });
 });
+
+describe('ProblemExceptionFilter: body-parser errors', () => {
+  /** Runs the filter and returns what it wrote, plus what it logged. */
+  function respond(exception: unknown) {
+    let body: Record<string, unknown> | undefined;
+    const status = jest.fn();
+    const res = {
+      status,
+      setHeader: jest.fn(),
+      json: (payload: Record<string, unknown>) => {
+        body = payload;
+      },
+    };
+    const req = { originalUrl: '/api/v1/companies/c1/assets', method: 'POST', id: 'req-bp' };
+    const host = { switchToHttp: () => ({ getResponse: () => res, getRequest: () => req }) } as never;
+    const logger = { error: jest.fn(), warn: jest.fn() };
+    new ProblemExceptionFilter(logger as never).catch(exception, host);
+    if (!body) throw new Error('filter did not write a body');
+    return { body, status: status.mock.calls[0]?.[0] as number, logger };
+  }
+
+  /** The shape body-parser's http-errors gives its errors (status, statusCode, type, expose). */
+  const bodyError = (type: string, status: number, message: string) =>
+    Object.assign(new Error(message), { type, status, statusCode: status, expose: true });
+
+  it('answers an oversized body with 413, a fixed message and a warn log, never err.message', () => {
+    const { body, status, logger } = respond(
+      bodyError('entity.too.large', 413, 'request entity too large (sentinel-size-text)'),
+    );
+    expect(status).toBe(413);
+    expect(body).toMatchObject({
+      status: 413,
+      title: 'Payload Too Large',
+      detail: 'The request body is too large.',
+    });
+    expect(JSON.stringify(body)).not.toContain('sentinel-size-text');
+    expect(logger.error).not.toHaveBeenCalled();
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.objectContaining({ status: 413 }),
+      'Handled exception',
+    );
+  });
+
+  it.each([
+    ['entity.parse.failed', 400],
+    ['encoding.unsupported', 415],
+    ['charset.unsupported', 415],
+    ['request.aborted', 400],
+    ['request.size.invalid', 400],
+    ['parameters.too.many', 413],
+    ['entity.verify.failed', 403],
+  ])('maps %s to its client status (%i), not 500', (type, expected) => {
+    const { body, status, logger } = respond(bodyError(type, expected, 'sentinel-body-text'));
+    expect(status).toBe(expected);
+    expect(body['status']).toBe(expected);
+    expect(JSON.stringify(body)).not.toContain('sentinel-body-text');
+    expect(logger.error).not.toHaveBeenCalled();
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps malformed JSON a 400 (entity.parse.failed), with a generic message', () => {
+    const { body, status } = respond(
+      bodyError('entity.parse.failed', 400, 'Unexpected token } in JSON at position 9'),
+    );
+    expect(status).toBe(400);
+    expect(body['detail']).toBe('The request body could not be parsed.');
+    expect(JSON.stringify(body)).not.toContain('Unexpected token');
+  });
+
+  it('does not trust status on an error without a known body-parser type', () => {
+    const err = Object.assign(new Error('disk full'), { status: 413, statusCode: 413 });
+    const { body, status, logger } = respond(err);
+    expect(status).toBe(500);
+    expect(body['detail']).toBeUndefined();
+    expect(logger.error).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not map a server-side body-parser type', () => {
+    const { status, logger } = respond(
+      bodyError('stream.encoding.set', 500, 'stream encoding should not be set'),
+    );
+    expect(status).toBe(500);
+    expect(logger.error).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves a Nest HttpException exactly as before', () => {
+    const { body, status } = respond(new HttpException('Nope', 413));
+    expect(status).toBe(413);
+    expect(body).toMatchObject({ status: 413, detail: 'Nope' });
+  });
+});

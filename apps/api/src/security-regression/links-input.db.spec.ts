@@ -412,14 +412,19 @@ describeIfDb('links and untrusted input (DB integration, full app)', () => {
       expect(h.outbound.slice(before)).toEqual([]);
     });
 
-    it('a private address cannot be opened up without step-up', async () => {
-      // Saving the option needs step-up; trying it must not be the way round.
+    it('only a settings manager may test a self-hosted AI address, and saving it needs step-up', async () => {
+      // Operator decision 2026-12-01: self-hosted models may be tested without step-up.
+      const body = { provider: 'openai_compatible', baseUrl: 'http://10.1.2.3', apiKey: 'x', allowPrivateNetwork: true };
+      const tries = async (who: Actor) => {
+        const before = h.outbound.length;
+        const res = await who.call('POST', '/settings/ai/test', { body });
+        return { status: res.status, out: h.outbound.slice(before) };
+      };
+      const other = await h.session('no settings right', (await h.createUser({ capabilities: ['USER_MANAGE'] })).id);
+      expect(await tries(other)).toEqual({ status: 403, out: [] });
       const who = await h.session('settings', (await h.createUser({ capabilities: ['SETTINGS_MANAGE'] })).id);
-      const before = h.outbound.length;
-      await who.call('POST', '/settings/ai/test', {
-        body: { provider: 'openai_compatible', baseUrl: 'http://10.1.2.3', apiKey: 'x', allowPrivateNetwork: true },
-      });
-      expect(h.outbound.slice(before)).toEqual([]);
+      expect((await tries(who)).out).toEqual(['fetch http://10.1.2.3/models']);
+      expect((await who.call('PATCH', '/settings/ai', { body: { allowPrivateNetwork: true } })).status).toBe(403);
     });
 
     it('a monitored domain is never an address or a URL', async () => {

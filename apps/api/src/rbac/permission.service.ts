@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import type { Prisma } from '@prisma/client';
 import {
   readMembershipPasswordAccess,
   type GlobalAccess,
@@ -33,6 +34,15 @@ export function isActiveMembership(
   return m.revokedAt === null && (m.expiresAt === null || m.expiresAt > now);
 }
 
+/**
+ * The Prisma `where` for the same definition: not revoked and not expired.
+ * Use it for any database read that makes an access decision. Keep it in
+ * step with `isActiveMembership`.
+ */
+export function activeMembershipWhere(now: Date = new Date()): Prisma.MembershipWhereInput {
+  return { revokedAt: null, OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] };
+}
+
 export interface PermissionInput {
   id: string;
   role: UserRole;
@@ -55,6 +65,14 @@ export interface PermissionInput {
 export interface PermissionTarget {
   companyId?: string;
 }
+
+/**
+ * The reads `can` and `loadMemberships` make on the database. Pass a
+ * transaction client as `db` when the call happens inside an interactive
+ * transaction: the outer pooled client would then need a second connection
+ * while the transaction holds one (pool starvation).
+ */
+export type PermissionDb = Pick<Prisma.TransactionClient, 'membership' | 'company'>;
 
 export interface PermissionDecision {
   allowed: boolean;
@@ -81,14 +99,15 @@ export class PermissionService {
    */
   async loadMemberships(
     userId: string,
-    { fresh = false }: { fresh?: boolean } = {},
+    { fresh = false, db }: { fresh?: boolean; db?: PermissionDb } = {},
   ): Promise<MembershipSnapshot[]> {
+    const client: PermissionDb = db ?? this.prisma;
     return this.cache.readThrough(
       userId,
       MembershipCacheService.snapshotKey(userId),
       async () =>
         (
-          await this.prisma.membership.findMany({
+          await client.membership.findMany({
             where: { userId },
             select: {
               companyId: true,
@@ -107,6 +126,7 @@ export class PermissionService {
     user: PermissionInput,
     action: Action,
     target: PermissionTarget = {},
+    { db }: { db?: PermissionDb } = {},
   ): Promise<PermissionDecision> {
     if (user.role === 'SUPER_ADMIN') return { allowed: true };
 
@@ -162,6 +182,7 @@ export class PermissionService {
 
     const memberships = await this.loadMemberships(user.id, {
       fresh: isProgrammatic(user),
+      db,
     });
     const effective = resolveEffectiveAccess(user, memberships, companyId);
     const decision = decideFromEffective(action, rule, user.role, effective);
@@ -169,7 +190,8 @@ export class PermissionService {
 
     // Client portal switch. Read from the database every time, so turning it
     // off (or archiving the company) applies to the next request.
-    const open = await this.prisma.company.findFirst({
+    const client: PermissionDb = db ?? this.prisma;
+    const open = await client.company.findFirst({
       where: { id: companyId, ...clientCompanyWhere() },
       select: { id: true },
     });

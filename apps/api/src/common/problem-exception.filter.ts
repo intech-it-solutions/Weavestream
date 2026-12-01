@@ -38,10 +38,40 @@ const STATUS_TITLES: Record<number, string> = {
   403: 'Forbidden',
   404: 'Not Found',
   409: 'Conflict',
+  413: 'Payload Too Large',
+  415: 'Unsupported Media Type',
   422: 'Unprocessable Entity',
   429: 'Too Many Requests',
   500: 'Internal Server Error',
 };
+
+/**
+ * Client-side errors that body-parser (and raw-body under it) raises while
+ * reading a request body, keyed by the `type` each one carries. Only these
+ * are mapped. The status comes from this table, never from the error object,
+ * and the text is fixed, never `err.message`. Anything else still answers 500.
+ * Server-side body-parser types (`stream.encoding.set`, `stream.not.readable`)
+ * are deliberately absent.
+ */
+const BODY_PARSER_PROBLEMS: ReadonlyMap<string, { status: number; detail: string }> = new Map([
+  ['entity.too.large', { status: 413, detail: 'The request body is too large.' }],
+  ['parameters.too.many', { status: 413, detail: 'The request has too many form fields.' }],
+  ['entity.parse.failed', { status: 400, detail: 'The request body could not be parsed.' }],
+  ['entity.verify.failed', { status: 403, detail: 'The request body was refused.' }],
+  ['encoding.unsupported', { status: 415, detail: 'The request body encoding is not supported.' }],
+  ['charset.unsupported', { status: 415, detail: 'The request body charset is not supported.' }],
+  ['request.aborted', { status: 400, detail: 'The request was aborted before it finished.' }],
+  [
+    'request.size.invalid',
+    { status: 400, detail: 'The request body size does not match its Content-Length.' },
+  ],
+]);
+
+function bodyParserProblem(exception: unknown): { status: number; detail: string } | undefined {
+  if (typeof exception !== 'object' || exception === null) return undefined;
+  const type = (exception as { type?: unknown }).type;
+  return typeof type === 'string' ? BODY_PARSER_PROBLEMS.get(type) : undefined;
+}
 
 const TOKEN_PATH_HINT = /password-links|auth\/+invite|\/setup/i;
 
@@ -122,6 +152,12 @@ export class ProblemExceptionFilter implements ExceptionFilter {
           detail = String(rest['error']);
         }
         extensions = rest;
+      }
+    } else {
+      const bodyProblem = bodyParserProblem(exception);
+      if (bodyProblem) {
+        status = bodyProblem.status;
+        detail = bodyProblem.detail;
       }
     }
 

@@ -42,8 +42,15 @@ import { pruneStalePasswordLinks } from './password-link-retention.js';
 const TOKEN_BYTES = 32;
 const HOUR_MS = 60 * 60 * 1000;
 
-/** Either the pooled client or an interactive transaction. */
-type Db = Pick<Prisma.TransactionClient, 'passwordShareLink'>;
+/**
+ * Either the pooled client or an interactive transaction. Every read that a
+ * public link call makes goes through this, including the settings and RBAC
+ * reads, so that inside a transaction nothing needs a second connection.
+ */
+type Db = Pick<
+  Prisma.TransactionClient,
+  'passwordShareLink' | 'systemSetting' | 'membership' | 'company'
+>;
 
 type LinkWithCreator = PasswordShareLink & { creator: { id: string; name: string } };
 
@@ -438,8 +445,8 @@ export class PasswordLinksService {
     if (link.expiresAt.getTime() <= Date.now()) throw linkUnavailable();
     if (link.viewCount >= link.maxViews) throw linkUnavailable();
     if (link.password.archivedAt !== null) throw linkUnavailable();
-    if (!(await this.settings.passwordShareLinksEnabled())) throw linkUnavailable();
-    if (!(await this.creatorMayServe(link))) throw linkUnavailable();
+    if (!(await this.settings.passwordShareLinksEnabled(db))) throw linkUnavailable();
+    if (!(await this.creatorMayServe(link, db))) throw linkUnavailable();
     return link;
   }
 
@@ -452,24 +459,27 @@ export class PasswordLinksService {
    * link on a password that has since become `requireReasonToView` is dead
    * unless the creator gave a reason when making it.
    */
-  private async creatorMayServe(link: {
-    kind: DbKind;
-    companyId: string;
-    reasonGiven: boolean;
-    creator: {
-      id: string;
-      isActive: boolean;
-      role: AuthedUser['role'];
-      globalAccess: AuthedUser['globalAccess'];
-      platformCapabilities: AuthedUser['platformCapabilities'];
-    };
-    password: {
-      requireReasonToView: boolean;
-      visibleToClients: boolean;
-      archivedAt: Date | null;
-      restrictedToUserIds: string[];
-    };
-  }): Promise<boolean> {
+  private async creatorMayServe(
+    link: {
+      kind: DbKind;
+      companyId: string;
+      reasonGiven: boolean;
+      creator: {
+        id: string;
+        isActive: boolean;
+        role: AuthedUser['role'];
+        globalAccess: AuthedUser['globalAccess'];
+        platformCapabilities: AuthedUser['platformCapabilities'];
+      };
+      password: {
+        requireReasonToView: boolean;
+        visibleToClients: boolean;
+        archivedAt: Date | null;
+        restrictedToUserIds: string[];
+      };
+    },
+    db: Db,
+  ): Promise<boolean> {
     const { creator, password } = link;
     if (!creator.isActive || !isInternalRole(creator.role)) return false;
     // A reason given at creation satisfies the policy it was made under. Dead
@@ -483,14 +493,19 @@ export class PasswordLinksService {
       platformCapabilities: creator.platformCapabilities ?? [],
     };
     const action = link.kind === 'SHARE' ? 'password.reveal' : 'password.write';
-    const decision = await this.permissions.can(principal, action, { companyId: link.companyId });
+    const decision = await this.permissions.can(
+      principal,
+      action,
+      { companyId: link.companyId },
+      { db },
+    );
     if (!decision.allowed) return false;
 
-    const policy = await this.settings.passwordAccessPolicy();
+    const policy = await this.settings.passwordAccessPolicy(db);
     const memberships =
       creator.role === 'SUPER_ADMIN'
         ? []
-        : await this.permissions.loadMemberships(creator.id, { fresh: true });
+        : await this.permissions.loadMemberships(creator.id, { fresh: true, db });
     const passwordAccess = resolvePasswordAccessScope(principal, policy, memberships);
     return canReadPassword(
       { id: creator.id, role: creator.role, passwordAccess },

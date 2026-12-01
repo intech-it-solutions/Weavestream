@@ -577,6 +577,7 @@ describe('PasswordLinksService: creator authority is re-checked on every use (M1
       expect.objectContaining({ id: CREATOR_ID }),
       'password.reveal',
       { companyId: CO_ID },
+      { db: expect.anything() },
     );
     h.permissions.can.mockClear();
     await h.svc.publicMeta(tokenOf(request.url));
@@ -584,6 +585,7 @@ describe('PasswordLinksService: creator authority is re-checked on every use (M1
       expect.objectContaining({ id: CREATOR_ID }),
       'password.write',
       { companyId: CO_ID },
+      { db: expect.anything() },
     );
   });
 
@@ -833,5 +835,64 @@ describe('PasswordLinksService: housekeeping', () => {
       });
     }
     expect(byId('pending')).toMatchObject({ passwordCiphertext: 'ENC(keep)', submitterIp: '198.51.100.3' });
+  });
+});
+
+describe('PasswordLinksService: no outer-client read inside a transaction', () => {
+  // The outer client throws while a transaction is open (harness `outerGuard`).
+  // A submit or reveal must finish on its transaction client alone. Otherwise
+  // every call holds one pooled connection and waits for a second, and with a
+  // full pool the calls queue until the transaction timeout.
+
+  /** Make the 5 s settings cache miss on the next read, so the read really happens. */
+  function expireSettingsCache(): () => void {
+    const spy = jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 60_000);
+    return () => spy.mockRestore();
+  }
+
+  it('submit succeeds with the outer client forbidden inside its transaction', async () => {
+    const h = harness({ outerGuard: true });
+    const { url } = await h.svc.create(OPERATOR, CO_ID, PW_ID, requestInput(), META);
+    const token = tokenOf(url);
+    const restore = expireSettingsCache();
+    try {
+      await expect(
+        h.svc.publicSubmit({ token, password: 'sentinel-submit' }, META),
+      ).resolves.toEqual({ ok: true });
+    } finally {
+      restore();
+    }
+    expect(h.submissions).toHaveLength(1);
+    expect(h.links[0]?.viewCount).toBe(1);
+  });
+
+  it('reveal succeeds with the outer client forbidden inside its transaction', async () => {
+    const h = harness({ outerGuard: true });
+    const { url } = await h.svc.create(OPERATOR, CO_ID, PW_ID, shareInput(), META);
+    const token = tokenOf(url);
+    const restore = expireSettingsCache();
+    try {
+      await expect(h.svc.publicReveal(token, META)).resolves.toMatchObject({
+        password: 'sentinel-pass-1',
+        viewsLeft: 0,
+      });
+    } finally {
+      restore();
+    }
+    expect(h.links[0]?.viewCount).toBe(1);
+  });
+
+  it('a deactivated creator is still refused under the guard (the re-check reads on the transaction)', async () => {
+    const h = harness({ outerGuard: true });
+    const { url } = await h.svc.create(OPERATOR, CO_ID, PW_ID, requestInput(), META);
+    const token = tokenOf(url);
+    h.creator.isActive = false;
+    const restore = expireSettingsCache();
+    try {
+      await expectUnavailable(h.svc.publicSubmit({ token, password: 'sentinel-submit' }, META));
+    } finally {
+      restore();
+    }
+    expect(h.submissions).toHaveLength(0);
   });
 });

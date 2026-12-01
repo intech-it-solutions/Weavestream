@@ -62,6 +62,28 @@ export const domainHostnameSchema = z
   );
 
 /**
+ * The last label, read the way a URL parser reads it (WHATWG "ends in a
+ * number"): all decimal digits, or `0x` followed by hex digits. A host that
+ * ends so is parsed as an IPv4 address, so `127.0.0.1`, `2130706433`,
+ * `0x7f.1`, `127.0x1` and `127.0.0.0x1` must not be monitored as names.
+ */
+const URL_NUMERIC_LAST_LABEL = /^(?:\d+|0x[0-9a-f]*)$/;
+
+/**
+ * Create INPUT, and a hostname CHANGED by an update (DomainsService): a
+ * monitored hostname entered by a user or a direct caller must not be one a URL parser would read as an IP address.
+ * Stored rows and the integration feeds keep `domainHostnameSchema`, so an
+ * existing row still loads.
+ */
+export const domainHostnameInputSchema = domainHostnameSchema.refine(
+  (v) => !URL_NUMERIC_LAST_LABEL.test(v.slice(v.lastIndexOf('.') + 1)),
+  {
+    message:
+      'hostname must not end in a number or hex label (a URL reads it as an IP address)',
+  },
+);
+
+/**
  * Accepted by both create + update. `alertThresholdDays` defaults to 30
  * server-side so callers can omit it.
  */
@@ -115,7 +137,7 @@ export function parseDkimSelectorOverride(
 }
 
 export const createMonitoredDomainSchema = z.object({
-  hostname: domainHostnameSchema,
+  hostname: domainHostnameInputSchema,
   checkWhois: z.boolean().optional(),
   checkDns: z.boolean().optional(),
   checkTls: z.boolean().optional(),
@@ -126,6 +148,8 @@ export const createMonitoredDomainSchema = z.object({
 
 export const updateMonitoredDomainSchema = z
   .object({
+    // The base rule: a form sends the stored hostname back unchanged, and it
+    // may predate the input rule. DomainsService holds a changed one to that.
     hostname: domainHostnameSchema.optional(),
     checkWhois: z.boolean().optional(),
     checkDns: z.boolean().optional(),

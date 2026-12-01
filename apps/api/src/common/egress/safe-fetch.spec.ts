@@ -10,6 +10,7 @@ import {
 import {
   __testing,
   ADMIN_PRIVATE_ENDPOINT_CIDRS,
+  defaultBlockedCidrs,
   ipMatchesAny,
   parseCidr,
   parseCidrList,
@@ -58,6 +59,13 @@ describe('safeFetch — egress guard', () => {
       ['IPv6 link-local', 'fe80::1'],
       ['multicast IPv4', '224.0.0.1'],
       ['multicast IPv6', 'ff00::1'],
+      ['IPv6 6to4 embedding 127.0.0.1', '2002:7f00:1::1'],
+      ['IPv6 6to4 embedding 169.254.169.254', '2002:a9fe:a9fe::1'],
+      ['IPv4-compatible loopback (::127.0.0.1)', '::7f00:1'],
+      ['IPv4-compatible metadata (::169.254.169.254)', '::a9fe:a9fe'],
+      ['IPv4-translated metadata (::ffff:0:169.254.169.254)', '::ffff:0:a9fe:a9fe'],
+      ['NAT64 local-use embedding metadata', '64:ff9b:1::a9fe:a9fe'],
+      ['IPv6 site-local (deprecated fec0::/10)', 'fec0::1'],
     ];
     for (const [label, ip] of cases) {
       it(`blocks ${label} (${ip})`, async () => {
@@ -89,6 +97,15 @@ describe('safeFetch — egress guard', () => {
         timeoutMs: 1000,
         fetchImpl: okFetch,
         resolve: resolveTo(['8.8.8.8']),
+      });
+      expect(res.status).toBe(200);
+    });
+
+    it('allows a public IPv6 address (2606:4700::1111) through', async () => {
+      const res = await safeFetch('https://one.one.one.one/dns-query', {
+        timeoutMs: 1000,
+        fetchImpl: okFetch,
+        resolve: resolveTo(['2606:4700::1111']),
       });
       expect(res.status).toBe(200);
     });
@@ -173,6 +190,28 @@ describe('safeFetch — egress guard', () => {
         extraAllowedPrivateCidrs: ADMIN_PRIVATE_ENDPOINT_CIDRS,
       });
       expect(res.status).toBe(200);
+    });
+
+    it('keeps the curated AI list working: ::1 and fc00::/7 stay reachable, 6to4 does not', async () => {
+      const ai = { extraAllowedPrivateCidrs: ADMIN_PRIVATE_ENDPOINT_CIDRS };
+      for (const ip of ['::1', 'fd00::5']) {
+        const res = await safeFetch('http://ollama.lan:11434/v1/models', {
+          timeoutMs: 1000,
+          fetchImpl: okFetch,
+          resolve: resolveTo([ip]),
+          ...ai,
+        });
+        expect(res.status).toBe(200);
+      }
+      // 6to4 is not on the curated list, so it stays blocked.
+      await expect(
+        safeFetch('http://ollama.lan:11434/v1/models', {
+          timeoutMs: 1000,
+          fetchImpl: okFetch,
+          resolve: resolveTo(['2002:7f00:1::1']),
+          ...ai,
+        }),
+      ).rejects.toBeInstanceOf(EgressBlockedError);
     });
 
     it('still blocks cloud metadata even with the curated AI list', async () => {
@@ -820,6 +859,22 @@ describe('parseCidr / ipMatchesAny', () => {
     const cidrs = parseCidrList('10.42.0.0/16');
     expect(ipMatchesAny('10.42.5.7', cidrs)).not.toBeNull();
     expect(ipMatchesAny('10.43.5.7', cidrs)).toBeNull();
+  });
+
+  it('blocks the new IPv6 forms and leaves public IPv6 and the allow-list intact', () => {
+    const blocked = defaultBlockedCidrs();
+    expect(ipMatchesAny('2002:0a00:0001::1', blocked)).not.toBeNull();
+    expect(ipMatchesAny('::0a00:0001', blocked)).not.toBeNull();
+    expect(ipMatchesAny('64:ff9b:1::1', blocked)).not.toBeNull();
+    expect(ipMatchesAny('fec0::1', blocked)).not.toBeNull();
+    // ::/128 and ::1 remain blocked (now inside ::/96).
+    expect(ipMatchesAny('::', blocked)).not.toBeNull();
+    expect(ipMatchesAny('::1', blocked)).not.toBeNull();
+    // Public IPv6 is not blocked.
+    expect(ipMatchesAny('2606:4700::1111', blocked)).toBeNull();
+    // The curated AI list still reaches ::1 and fc00::/7.
+    expect(ipMatchesAny('::1', ADMIN_PRIVATE_ENDPOINT_CIDRS)).not.toBeNull();
+    expect(ipMatchesAny('fd00::5', ADMIN_PRIVATE_ENDPOINT_CIDRS)).not.toBeNull();
   });
 
   it('matches IPv6 unique-local', () => {

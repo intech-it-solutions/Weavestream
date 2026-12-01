@@ -201,6 +201,29 @@ describe('StarsService entity lookup tenant scope', () => {
     expect(prisma.starredAsset.create).not.toHaveBeenCalled();
   });
 
+  it('refuses to star through an expired membership (404, no write)', async () => {
+    const { svc, prisma, run } = setup(tenant([COMPANY]), false);
+    // A membership that is not revoked but whose expiresAt has passed. The
+    // fake honours the `where` the service sends, as the database would.
+    const row = { id: 'm-1', revokedAt: null, expiresAt: new Date(Date.now() - 60_000) as Date | null };
+    prisma.membership.findFirst.mockImplementation(
+      async (args: { where: { revokedAt?: null; OR?: Array<{ expiresAt: null | { gt: Date } }> } }) => {
+        if (args.where.revokedAt !== null || row.revokedAt !== null) return null;
+        const live = (args.where.OR ?? []).some((c) =>
+          c.expiresAt === null
+            ? row.expiresAt === null
+            : row.expiresAt !== null && row.expiresAt.getTime() > c.expiresAt.gt.getTime(),
+        );
+        return live ? { id: row.id } : null;
+      },
+    );
+
+    await expect(run(() => svc.star(OPERATOR, 'asset', ASSET, meta))).rejects.toBeInstanceOf(
+      NotFoundException,
+    );
+    expect(prisma.starredAsset.create).not.toHaveBeenCalled();
+  });
+
   it('still removes a dangling star after the membership is gone', async () => {
     const { svc, prisma, audit, run } = setup(tenant([]), true);
 

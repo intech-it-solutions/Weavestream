@@ -36,8 +36,12 @@ function makeStubs(initial: { domains?: DomainRow[]; checks?: DomainCheckRow[] }
   ];
 
   function matchesWhere(row: DomainRow, where: Prisma.MonitoredDomainWhereInput): boolean {
-    if (where.id && where.id !== row.id) return false;
-    if (where.companyId && where.companyId !== row.companyId) return false;
+    const is = (filter: unknown, value: string) =>
+      typeof filter === 'object' && filter !== null
+        ? (filter as { equals?: string }).equals === value
+        : filter === value;
+    if (where.id && !is(where.id, row.id)) return false;
+    if (where.companyId && !is(where.companyId, row.companyId)) return false;
     if (
       typeof where.hostname === 'string' &&
       where.hostname !== row.hostname
@@ -427,6 +431,29 @@ describe('DomainsService — update', () => {
         META,
       ),
     ).rejects.toThrow(BadRequestException);
+  });
+
+  it('edits a row whose stored hostname the input rule refuses, when the hostname is unchanged', async () => {
+    const { svc, domains } = makeStubs();
+    const created = await svc.create(OPERATOR, 'co-1', { hostname: 'example.com' }, META);
+    domains[0]!.hostname = '127.0x1';
+    for (const hostname of [undefined, '127.0x1', ' 127.0X1 ']) {
+      const out = await svc.update(OPERATOR, 'co-1', created.id, { hostname, alertThresholdDays: 14 }, META);
+      expect(out).toMatchObject({ hostname: '127.0x1', alertThresholdDays: 14 });
+    }
+    // It can still be given a proper name.
+    const renamed = await svc.update(OPERATOR, 'co-1', created.id, { hostname: 'example.org' }, META);
+    expect(renamed.hostname).toBe('example.org');
+  });
+
+  it.each(['127.0x1', '127.0.0.0x1', 'example.123'])('refuses changing a hostname to %s', async (hostname) => {
+    const { svc, domains } = makeStubs();
+    const created = await svc.create(OPERATOR, 'co-1', { hostname: 'example.com' }, META);
+    for (const stored of ['example.com', '0x7f.1']) {
+      domains[0]!.hostname = stored;
+      await expect(svc.update(OPERATOR, 'co-1', created.id, { hostname }, META)).rejects.toThrow(BadRequestException);
+      expect(domains[0]!.hostname).toBe(stored);
+    }
   });
 
   it('refuses to rename a manual domain that Google Workspace also lists', async () => {

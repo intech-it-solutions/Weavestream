@@ -43,12 +43,17 @@ const PRIVATE_BLOCKLIST_V4: ReadonlyArray<string> = [
 const PRIVATE_BLOCKLIST_V6: ReadonlyArray<string> = [
   '::/128', // Unspecified
   '::1/128', // Loopback
+  '::/96', // IPv4-compatible (deprecated): ::a.b.c.d reaches a.b.c.d; covers ::/128 and ::1 too
   '::ffff:0:0/96', // IPv4-mapped (caught upstream by normalizeIp, but defense in depth)
+  '::ffff:0:0:0/96', // IPv4-translated (SIIT, RFC 2765): ::ffff:0:a.b.c.d
   '64:ff9b::/96', // IPv4/IPv6 translation
+  '64:ff9b:1::/48', // Local-use IPv4/IPv6 translation (RFC 8215)
   '100::/64', // Discard
   '2001::/23', // IETF protocol assignments
   '2001:db8::/32', // Documentation
+  '2002::/16', // 6to4: the IPv4 address is embedded in bits 16-48
   'fc00::/7', // Unique local
+  'fec0::/10', // Site-local (deprecated by RFC 3879)
   'fe80::/10', // Link-local
   'ff00::/8', // Multicast
 ];

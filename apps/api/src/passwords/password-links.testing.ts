@@ -3,6 +3,8 @@ import { createPasswordLinkSchema } from '@weavestream/shared';
 import { PasswordLinksService } from './password-links.service.js';
 import { PasswordSubmissionsService } from './password-submissions.service.js';
 import { PasswordsService } from './passwords.service.js';
+import { SettingsService } from '../settings/settings.service.js';
+import { PermissionService } from '../rbac/permission.service.js';
 import { FULL_PASSWORD_ACCESS } from './password-access-policy.js';
 import type { AuthedUser } from '../common/current-user.decorator.js';
 
@@ -82,6 +84,36 @@ export interface HarnessOptions {
   password?: Row;
   creatorActive?: boolean;
   creatorRole?: string;
+  /**
+   * Pool-starvation guard. The services get the REAL SettingsService and
+   * PermissionService over an outer client that throws while any transaction
+   * is open, and the transaction gets its own client (`tx`). A service that
+   * reads the outer client inside a transaction fails here, as it would
+   * hold a second pooled connection in production.
+   */
+  outerGuard?: boolean;
+}
+
+/** A full system-settings row, as the settings cache reads it. */
+function settingsRow(switchOn: boolean) {
+  return {
+    id: 'singleton',
+    workspaceName: 'Weavestream',
+    workspaceSubtitle: null,
+    tenantTermSingular: 'Company',
+    tenantTermPlural: 'Companies',
+    tenantTermPossessive: "Company's",
+    passwordGeneratorDefaults: null,
+    articleAutosaveEnabled: true,
+    articleDefaultEditorMode: 'tiptap',
+    apiKeysEnabled: true,
+    mcpRemoteEnabled: true,
+    passwordShareLinksEnabled: switchOn,
+    mcpClientPolicy: null,
+    passwordAccessMode: 'all_users',
+    passwordAccessUserIds: [],
+    updatedAt: new Date('2026-01-01T00:00:00Z'),
+  };
 }
 
 export function harness(opts: HarnessOptions = {}) {
@@ -150,6 +182,16 @@ export function harness(opts: HarnessOptions = {}) {
   });
 
   const prisma: Record<string, unknown> = {
+    membership: {
+      findMany: async () => state.memberships,
+    },
+    company: {
+      findFirst: async () => ({ id: CO_ID }),
+    },
+    systemSetting: {
+      findUnique: async () => settingsRow(state.switchOn),
+      upsert: async () => settingsRow(state.switchOn),
+    },
     password: {
       findFirst: async (a: { where: Row }) => passwords.find((p) => matches(p, a.where)) ?? null,
       findFirstOrThrow: async (a: { where: Row }) => {
@@ -276,6 +318,7 @@ export function harness(opts: HarnessOptions = {}) {
   // conditional updates take) and roll back on a throw, so a failure
   // mid-transaction leaves no half-written state, like the real database.
   let chain: Promise<unknown> = Promise.resolve();
+  let txOpen = 0;
   const hooks: { beforeTx?: () => void } = {};
   prisma.$transaction = (fn: (tx: unknown) => Promise<unknown>) => {
     const run = async () => {
@@ -286,6 +329,7 @@ export function harness(opts: HarnessOptions = {}) {
         submissions: submissions.map((r) => ({ ...r })),
         versions: versions.map((r) => ({ ...r })),
       };
+      txOpen += 1;
       try {
         return await fn(prisma);
       } catch (err) {
@@ -294,12 +338,32 @@ export function harness(opts: HarnessOptions = {}) {
         submissions.splice(0, submissions.length, ...snap.submissions);
         versions.splice(0, versions.length, ...snap.versions);
         throw err;
+      } finally {
+        txOpen -= 1;
       }
     };
     const result = chain.then(run, run);
     chain = result.catch(() => undefined);
     return result;
   };
+
+  // The outer client: every delegate throws while a transaction is open.
+  // `$transaction` itself stays callable. The transaction client is `prisma`.
+  const outer: Record<string, unknown> = { $transaction: prisma.$transaction };
+  for (const [key, delegate] of Object.entries(prisma)) {
+    if (key === '$transaction') continue;
+    const guarded: Record<string, unknown> = {};
+    for (const [method, fn] of Object.entries(delegate as Record<string, (...a: unknown[]) => unknown>)) {
+      guarded[method] = (...args: unknown[]) => {
+        if (txOpen > 0) {
+          throw new Error(`outer client ${key}.${method} used while a transaction is open`);
+        }
+        return fn(...args);
+      };
+    }
+    outer[key] = guarded;
+  }
+  const dbForServices = opts.outerGuard ? outer : prisma;
 
   const audit = { log: jest.fn().mockResolvedValue(undefined) };
   const crypto = {
@@ -315,7 +379,7 @@ export function harness(opts: HarnessOptions = {}) {
   };
   const queues = { enqueuePwnedCheck: jest.fn().mockResolvedValue('job') };
   const passwordsSvc = new PasswordsService(
-    prisma as never,
+    dbForServices as never,
     audit as never,
     crypto as never,
     { values: { HIBP_ENABLED: false } } as never,
@@ -323,7 +387,7 @@ export function harness(opts: HarnessOptions = {}) {
     { isStarred: jest.fn().mockResolvedValue(false) } as never,
   );
   const submissionsSvc = new PasswordSubmissionsService(
-    prisma as never,
+    dbForServices as never,
     audit as never,
     crypto as never,
     passwordsSvc,
@@ -338,18 +402,27 @@ export function harness(opts: HarnessOptions = {}) {
     passwordAccessPolicy: jest.fn(async () => state.policy),
   };
   const denied = new Set<string>();
-  const permissions = {
+  const mockPermissions = {
     can: jest.fn(async (_u: unknown, action: string) => ({ allowed: !denied.has(action) })),
     loadMemberships: jest.fn(async () => state.memberships),
   };
+  // Real services over the guarded outer client. The membership cache is
+  // bypassed (every read goes to the database), which is the case under test.
+  const passthroughCache = { readThrough: async (_u: unknown, _k: unknown, load: () => unknown) => load() };
+  const realSettings = opts.outerGuard ? new SettingsService(outer as never, audit as never) : null;
+  const realPermissions = opts.outerGuard
+    ? new PermissionService(outer as never, passthroughCache as never)
+    : null;
+  const settingsForLinks = realSettings ?? settings;
+  const permissionsForLinks = realPermissions ?? mockPermissions;
   const email = { send: jest.fn().mockResolvedValue(undefined) };
   const svc = new PasswordLinksService(
-    prisma as never,
+    dbForServices as never,
     audit as never,
     { values: { APP_URL: 'https://ws.example.test/' } } as never,
-    settings as never,
+    settingsForLinks as never,
     passwordsSvc,
-    permissions as never,
+    permissionsForLinks as never,
     email as never,
     submissionsSvc,
   );
@@ -365,7 +438,7 @@ export function harness(opts: HarnessOptions = {}) {
     crypto,
     state,
     denied,
-    permissions,
+    permissions: mockPermissions,
     email,
     queues,
     hooks,

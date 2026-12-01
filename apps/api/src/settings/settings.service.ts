@@ -1,4 +1,5 @@
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import type { Prisma } from '@prisma/client';
 import type {
   ArticleEditorMode,
   McpClientPolicy,
@@ -47,6 +48,13 @@ export interface SystemSettingsDTO {
 
 const SINGLETON_ID = 'singleton';
 
+/**
+ * The one read the cache makes. Pass a transaction client as `db` when the
+ * caller already holds a transaction, so a cache miss does not need a second
+ * pooled connection.
+ */
+export type SettingsDb = Pick<Prisma.TransactionClient, 'systemSetting'>;
+
 @Injectable()
 export class SettingsService {
   private readonly logger = new Logger(SettingsService.name);
@@ -66,17 +74,17 @@ export class SettingsService {
     private readonly audit: AuditLogService,
   ) {}
 
-  async get(): Promise<SystemSettingsDTO> {
-    return (await this.cached()).value;
+  async get(db?: SettingsDb): Promise<SystemSettingsDTO> {
+    return (await this.cached(db)).value;
   }
 
-  private async cached() {
+  private async cached(db?: SettingsDb) {
     const now = Date.now();
     if (this.cache && this.cache.expiresAt > now) {
       return this.cache;
     }
 
-    const row = await this.loadOrSeed();
+    const row = await this.loadOrSeed(db);
     this.cache = {
       value: toDto(row),
       passwordPolicy: readPasswordAccessPolicy(row),
@@ -201,8 +209,8 @@ export class SettingsService {
    * `apiKeysEnabled()`: a switch-off kills every link on this replica at
    * once and on others within the TTL.
    */
-  async passwordShareLinksEnabled(): Promise<boolean> {
-    return (await this.get()).passwordShareLinksEnabled;
+  async passwordShareLinksEnabled(db?: SettingsDb): Promise<boolean> {
+    return (await this.get(db)).passwordShareLinksEnabled;
   }
 
   /**
@@ -259,8 +267,8 @@ export class SettingsService {
    * every request through the same 5 s cache as `get()`: a change takes
    * effect on this replica at once and on others within the TTL.
    */
-  async passwordAccessPolicy(): Promise<GlobalPasswordPolicy> {
-    return (await this.cached()).passwordPolicy;
+  async passwordAccessPolicy(db?: SettingsDb): Promise<GlobalPasswordPolicy> {
+    return (await this.cached(db)).passwordPolicy;
   }
 
   /**
@@ -410,12 +418,12 @@ export class SettingsService {
    * throwing. The migration already seeds it, so this path is only
    * exercised in degenerate dev states.
    */
-  private async loadOrSeed() {
-    const existing = await this.prisma.systemSetting.findUnique({
+  private async loadOrSeed(db: SettingsDb = this.prisma) {
+    const existing = await db.systemSetting.findUnique({
       where: { id: SINGLETON_ID },
     });
     if (existing) return existing;
-    return this.prisma.systemSetting.upsert({
+    return db.systemSetting.upsert({
       where: { id: SINGLETON_ID },
       create: { id: SINGLETON_ID },
       update: {},

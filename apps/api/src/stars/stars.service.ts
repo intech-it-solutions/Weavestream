@@ -4,7 +4,7 @@ import { requireTenantContext } from '@weavestream/shared/server';
 import { clientOnly } from '../client-visibility/client-visibility.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { AuditLogService } from '../audit/audit.service.js';
-import { allowedCompanyIds } from '../rbac/permission.service.js';
+import { activeMembershipWhere, allowedCompanyIds } from '../rbac/permission.service.js';
 import { scopedCompanyLookupWhere } from '../ai-tools/entity-scope.js';
 import type { AuthedUser } from '../common/current-user.decorator.js';
 import { passwordReadWhereFor } from '../passwords/password-access-policy.js';
@@ -408,7 +408,7 @@ export class StarsService {
     const companyId = await this.getCompanyIdForEntity(actor, entityType, entityId);
 
     const membership = await this.prisma.membership.findFirst({
-      where: { userId: actor.id, companyId, revokedAt: null },
+      where: { userId: actor.id, companyId, ...activeMembershipWhere() },
       select: { id: true },
     });
 

@@ -12,6 +12,7 @@ import {
   type DomainCheck as DomainCheckRow,
 } from '@prisma/client';
 import {
+  domainHostnameInputSchema,
   domainHostnameSchema,
   type CreateMonitoredDomainInput,
   type DomainCheckDetails,
@@ -333,7 +334,7 @@ export class DomainsService {
     // The controller already validates + normalises via the zod schema,
     // but we run it again here as a defence-in-depth so direct callers
     // (CLI, tests, future RPC) can't skip normalisation.
-    const hostname = domainHostnameSchema.parse(input.hostname);
+    const hostname = domainHostnameInputSchema.parse(input.hostname);
     await this.assertHostnameFree(companyId, hostname, null);
 
     // At least one sub-check must be enabled, otherwise we'd persist
@@ -426,9 +427,18 @@ export class DomainsService {
         );
       }
       if (normalised !== existing.hostname) {
+        // Only a changed hostname: one stored before the input rule must not
+        // block edits of the other fields. A 400 as from the body pipe.
+        const strict = domainHostnameInputSchema.safeParse(normalised);
+        if (!strict.success) {
+          throw new BadRequestException({
+            error: 'ValidationError',
+            issues: strict.error.issues.map((i) => ({ path: 'hostname', message: i.message })),
+          });
+        }
         await this.assertHostnameFree(companyId, normalised, id);
+        data.hostname = normalised;
       }
-      data.hostname = normalised;
     }
     if (input.checkWhois !== undefined) data.checkWhois = input.checkWhois;
     if (input.checkDns !== undefined) data.checkDns = input.checkDns;
