@@ -132,6 +132,174 @@ describeIfDb('privilege escalation (DB integration, full app)', () => {
     });
   });
 
+  describe('user manager and what an account reaches', () => {
+    type Caps = NonNullable<Parameters<Harness['createUser']>[0]>['capabilities'];
+    const managerWith = async (capabilities: Caps = ['USER_MANAGE'], companies: string[] = []) => {
+      const { id } = await h.createUser({ capabilities });
+      for (const c of companies) await h.grant(id, c);
+      return h.session('user manager', id, { stepUp: true });
+    };
+    const memberOf = async (company: string, role: 'CONTRACTOR' | 'CLIENT_USER' = 'CONTRACTOR') => {
+      const { id } = await h.createUser({ role });
+      await h.grant(id, company, 'READONLY');
+      return id;
+    };
+    const takeovers = (id: string): Try[] => [
+      ['POST', `/users/${id}/invite`],
+      ['POST', `/users/${id}/reset-mfa`],
+    ];
+    const link = async (who: Actor, id: string): Promise<string> => {
+      const res = await who.call('POST', `/users/${id}/invite`, { body: {} });
+      expect(res.status).toBe(200);
+      return String(res.json.setupUrl).split('/').pop()!;
+    };
+    const redeem = (token: string) =>
+      h.newActor('invitee').call('POST', '/auth/accept-invite', { body: { token, password: PASSWORD } });
+    /** What a redemption would change. */
+    const state = async (id: string) => {
+      const u = await h.prisma.user.findUniqueOrThrow({ where: { id }, include: { setupTokens: true, sessions: true } });
+      return { hash: u.passwordHash, mfa: u.mfaEnforcementCompletedAt, tokens: u.setupTokens, sessions: u.sessions };
+    };
+    const expectDead = async (token: string, id: string) => {
+      const before = await state(id);
+      const res = await redeem(token);
+      const unknown = await redeem(randomUUID().repeat(2));
+      expect([res.status, res.json?.detail ?? res.json?.message]).toEqual([400, unknown.json?.detail ?? unknown.json?.message]);
+      expect(await state(id)).toEqual(before);
+    };
+
+    it('a membership manager may reset a member of a company it cannot open', async () => {
+      const manager = await managerWith(['USER_MANAGE', 'MEMBERSHIP_MANAGE']);
+      expect(await refused(manager, takeovers(await memberOf(b.company)), [200])).toEqual([]);
+    });
+
+    it('a manager with the same access may', async () => {
+      const manager = await managerWith(['USER_MANAGE'], [b.company]);
+      expect(await refused(manager, takeovers(await memberOf(b.company)), [200])).toEqual([]);
+      expect((await redeem(await link(manager, await memberOf(b.company)))).status).toBe(200);
+    });
+
+    it('a manager limited to read-only in one company is refused there and allowed elsewhere', async () => {
+      const { id } = await h.createUser({ capabilities: ['USER_MANAGE'], globalAccess: 'FULL' });
+      await h.grant(id, b.company, 'READONLY');
+      const manager = await h.session('limited manager', id, { stepUp: true });
+      const full = async (company: string) => {
+        const u = await h.createUser({ role: 'CONTRACTOR' });
+        await h.grant(u.id, company);
+        return u.id;
+      };
+      expect(await refused(manager, takeovers(await full(b.company)))).toEqual([]);
+      expect(await refused(manager, takeovers(await full(a.company)), [200])).toEqual([]);
+      // A peer with FULL global access opens B at FULL; the manager, held to READONLY there, does not.
+      const peer = (await h.createUser({ globalAccess: 'FULL' })).id;
+      expect(await refused(manager, takeovers(peer))).toEqual([]);
+    });
+
+    it('a client user of a company the manager cannot open is refused', async () => {
+      expect(await refused(await managerWith(), takeovers(await memberOf(b.company, 'CLIENT_USER')))).toEqual([]);
+    });
+
+    it('an account named on an entry list is refused, with every company covered or MEMBERSHIP_MANAGE', async () => {
+      const target = await memberOf(b.company);
+      const covering = await managerWith(['USER_MANAGE'], [b.company]);
+      const both = await managerWith(['USER_MANAGE', 'MEMBERSHIP_MANAGE'], [b.company]);
+      await h.prisma.password.update({ where: { id: b.hiddenPassword }, data: { restrictedToUserIds: [target] } });
+      try {
+        expect(await refused(covering, takeovers(target))).toEqual([]);
+        expect(await refused(both, takeovers(target))).toEqual([]);
+        // On the list themselves, or the entry archived: nothing is gained.
+        await h.prisma.password.update({
+          where: { id: b.hiddenPassword },
+          data: { restrictedToUserIds: [target, covering.userId] },
+        });
+        expect(await refused(covering, takeovers(target), [200])).toEqual([]);
+        expect(await refused(both, takeovers(target))).toEqual([]);
+        await h.prisma.password.update({ where: { id: b.hiddenPassword }, data: { archivedAt: new Date() } });
+        expect(await refused(both, takeovers(target), [200])).toEqual([]);
+      } finally {
+        await h.prisma.password.update({
+          where: { id: b.hiddenPassword },
+          data: { restrictedToUserIds: [], archivedAt: null },
+        });
+      }
+    });
+
+    it('an entry shown to clients that the manager may not open protects them, a list naming them does not', async () => {
+      const client = await memberOf(b.company, 'CLIENT_USER');
+      const manager = await managerWith(['USER_MANAGE'], [b.company]);
+      const list = (id: string, userIds: string[]) =>
+        h.prisma.password.update({ where: { id }, data: { restrictedToUserIds: userIds } });
+      try {
+        await list(b.hiddenPassword, [client]);
+        expect(await refused(manager, takeovers(client), [200])).toEqual([]);
+        await list(b.password, [randomUUID()]);
+        expect(await refused(manager, takeovers(client))).toEqual([]);
+        await list(b.password, [manager.userId]);
+        expect(await refused(manager, takeovers(client), [200])).toEqual([]);
+      } finally {
+        await list(b.hiddenPassword, []);
+        await list(b.password, []);
+      }
+    });
+
+    it('a client user is not made staff by a manager who does not cover its company', async () => {
+      const client = await memberOf(b.company, 'CLIENT_USER');
+      const before = await authority(client);
+      expect(await refused(await managerWith(), [['PATCH', `/users/${client}`, { role: 'CONTRACTOR' }]])).toEqual([]);
+      // Refused after the role write: the transaction must have rolled it back.
+      expect((await h.prisma.user.findUniqueOrThrow({ where: { id: client } })).role).toBe('CLIENT_USER');
+      expect(await authority(client)).toEqual(before);
+    });
+
+    it('a link is dead once the account reaches further than its issuer', async () => {
+      const manager = await managerWith();
+      const { id } = await h.createUser({ role: 'CONTRACTOR' });
+      const token = await link(manager, id);
+      await h.grant(id, b.company, 'READONLY');
+      await expectDead(token, id);
+      // The token was not used up: it works again when its issuer covers the account.
+      await h.grant(manager.userId, b.company, 'READONLY');
+      expect((await redeem(token)).status).toBe(200);
+    });
+
+    it('a link is dead once its issuer is deactivated or may no longer manage users', async () => {
+      for (const data of [{ isActive: false }, { platformCapabilities: [] }]) {
+        const manager = await managerWith();
+        const { id } = await h.createUser({ role: 'CONTRACTOR' });
+        const token = await link(manager, id);
+        await h.prisma.user.update({ where: { id: manager.userId }, data });
+        await expectDead(token, id);
+      }
+    });
+
+    it('names only companies it can open on a user, and counts the rest', async () => {
+      const { id } = await h.createUser({ role: 'CONTRACTOR' });
+      await h.grant(id, a.company);
+      await h.grant(id, b.company);
+      const read = async (who: Actor, userId = id) => {
+        const res = await who.call('GET', `/users/${userId}`);
+        expect(res.status).toBe(200);
+        return {
+          companies: res.json.memberships.map((m: { company: { id: string } }) => m.company.id).sort(),
+          hidden: res.json.hiddenMembershipCount,
+          names: leaks(res.text, [a.mark, b.mark]),
+        };
+      };
+      const all = { companies: [a.company, b.company].sort(), hidden: 0, names: [a.mark, b.mark] };
+      expect(await read(await managerWith(['USER_MANAGE'], [a.company]))).toEqual({
+        companies: [a.company],
+        hidden: 1,
+        names: [a.mark],
+      });
+      expect(await read(await managerWith())).toEqual({ companies: [], hidden: 2, names: [] });
+      expect(await read(await managerWith(['USER_MANAGE', 'MEMBERSHIP_MANAGE']))).toEqual(all);
+      const reader = await h.createUser({ capabilities: ['USER_MANAGE'], globalAccess: 'READONLY' });
+      expect(await read(await h.session('reader', reader.id))).toEqual(all);
+      const self = await managerWith(['USER_MANAGE'], [a.company, b.company]);
+      expect(await read(self, self.userId)).toEqual(all);
+    });
+  });
+
   describe('membership manager and roles without capabilities', () => {
     it('an ordinary operator, contractor and client user reach no administration', async () => {
       const wrong: string[] = [];

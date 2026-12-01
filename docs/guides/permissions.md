@@ -75,15 +75,23 @@ Capabilities gate platform-admin tasks. `SUPER_ADMIN` has all capabilities impli
 
 ### Who Can Manage Which Account
 
-`USER_MANAGE` does not put a user above every account. Unless you are a `SUPER_ADMIN`, the following are refused for a `SUPER_ADMIN`, and for an account that holds a platform capability you do not hold or (for an `OPERATOR`) a higher default tenant access than yours:
+`USER_MANAGE` does not put a user above every account. Unless you are a `SUPER_ADMIN`, the following are refused for a `SUPER_ADMIN`, and for an account that holds a platform capability you do not hold or a higher default tenant access than yours:
 
 - editing, deactivating or reactivating the account
 - generating a setup or password reset link, and resetting MFA
 - revoking its sessions, API keys and AI connections from the Security Center
 
-Only platform capabilities and global access (default tenant access) are compared. Company memberships and password allow-lists are **not** compared, so an account that reaches more companies or passwords through them can still be managed by someone with `USER_MANAGE`.
+Generating a setup or password reset link (creating a user generates one), resetting MFA and changing a `CLIENT_USER` to another role also compare what the account can open. They are refused when:
 
-You can manage an account whose capabilities and global access equal yours, and your own. Capabilities and global access you do not hold cannot be granted either. When an account is given more capabilities or global access, or stops being a `CLIENT_USER`, setup links that someone else issued for it stop working; generate a new one if the user still needs it.
+- the account has a membership in a tenant where your own access is lower. `MEMBERSHIP_MANAGE` lifts this rule
+- the account can open passwords that you cannot. `MEMBERSHIP_MANAGE` lifts this for the password access set on a membership, but not for the global password access list
+- a password's own access list names the account and not you. Only a `SUPER_ADMIN` is exempt
+
+A setup link is checked again when it is used, against the person who generated it as they are then. If that person was deactivated, lost `USER_MANAGE` or no longer covers the account, the link is invalid; generate a new one.
+
+The user page lists every membership to a `SUPER_ADMIN`, with `MEMBERSHIP_MANAGE`, when your default tenant access is `READONLY` or `FULL`, and on your own page. Otherwise it lists only memberships of tenants you can open, and counts the others.
+
+You can manage an account whose access equals yours, and your own. Capabilities and global access you do not hold cannot be granted either. When an account is given more capabilities or global access, or stops being a `CLIENT_USER`, setup links that someone else issued for it stop working; generate a new one if the user still needs it.
 
 Creating a user together with a tenant membership needs `USER_MANAGE` **and** `MEMBERSHIP_MANAGE`, and a step-up confirmation. Without `MEMBERSHIP_MANAGE`, create the user on its own and ask someone with that capability to add the membership.
 

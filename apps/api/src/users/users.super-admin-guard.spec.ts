@@ -43,7 +43,17 @@ function userRow(overrides: Record<string, unknown>) {
   };
 }
 
-function build(target: Record<string, unknown>, otherActiveSuperAdmins = 1) {
+interface ActorInDb {
+  memberships?: unknown[];
+  capabilities?: string[];
+  /** Rows the two password queries find; none by default. */
+  listedEntries?: unknown[];
+  shownEntries?: unknown[];
+  targetMemberships?: unknown[];
+}
+
+function build(target: Record<string, unknown>, otherActiveSuperAdmins = 1, db: ActorInDb = {}) {
+  const actorRow = { ...OPERATOR_ACTOR, platformCapabilities: db.capabilities ?? ['USER_MANAGE'], isActive: true };
   const prisma: {
     user: {
       findUnique: jest.Mock;
@@ -52,7 +62,8 @@ function build(target: Record<string, unknown>, otherActiveSuperAdmins = 1) {
       count: jest.Mock;
     };
     session: { updateMany: jest.Mock };
-    membership: { updateMany: jest.Mock };
+    membership: { updateMany: jest.Mock; findMany: jest.Mock; count: jest.Mock };
+    systemSetting: { findUnique: jest.Mock };
     userMfaBackupCode: { deleteMany: jest.Mock };
     apiKey: { updateMany: jest.Mock };
     mcpConnection: { findMany: jest.Mock; updateMany: jest.Mock };
@@ -62,7 +73,9 @@ function build(target: Record<string, unknown>, otherActiveSuperAdmins = 1) {
     $transaction: jest.Mock;
   } = {
     user: {
-      findUnique: jest.fn().mockResolvedValue(target),
+      findUnique: jest.fn().mockImplementation(async ({ where }: { where: { id: string } }) =>
+        where.id === 'actor-1' && target.id !== 'actor-1' ? actorRow : target,
+      ),
       create: jest.fn(),
       update: jest.fn().mockImplementation(async ({ data }: { data: Record<string, unknown> }) => ({
         ...target,
@@ -71,7 +84,16 @@ function build(target: Record<string, unknown>, otherActiveSuperAdmins = 1) {
       count: jest.fn().mockResolvedValue(otherActiveSuperAdmins),
     },
     session: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
-    membership: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
+    membership: {
+      updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+      findMany: jest.fn().mockImplementation(async ({ where }: { where: { userId: string } }) =>
+        (where.userId === 'actor-1' ? db.memberships : db.targetMemberships) ?? [],
+      ),
+      count: jest.fn().mockResolvedValue(0),
+    },
+    systemSetting: {
+      findUnique: jest.fn().mockResolvedValue({ passwordAccessMode: 'all_users', passwordAccessUserIds: [] }),
+    },
     userMfaBackupCode: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
     apiKey: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
     mcpConnection: {
@@ -80,7 +102,12 @@ function build(target: Record<string, unknown>, otherActiveSuperAdmins = 1) {
     },
     oAuthArtifact: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
     userSetupToken: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
-    $queryRaw: jest.fn().mockResolvedValue([{ id: 'locked' }]),
+    // Row locks find their row; each password query finds its own entries.
+    $queryRaw: jest.fn().mockImplementation(async (sql: { strings: readonly string[] }) => {
+      const text = sql.strings.join('');
+      if (!/FROM passwords/.test(text)) return [{ id: 'locked' }];
+      return (/visible_to_clients/.test(text) ? db.shownEntries : db.listedEntries) ?? [];
+    }),
     $transaction: jest.fn(async (fn: (tx: unknown) => unknown) => fn(prisma)),
   };
   const audit = { log: jest.fn().mockResolvedValue(undefined) };
@@ -372,6 +399,197 @@ describe('raising an account voids the setup links someone else issued for it', 
     await svc.update(SUPER_ACTOR, 'target-1', { platformCapabilities: [] }, META);
     await svc.update(SUPER_ACTOR, 'target-1', { name: 'N' }, META);
     expect(userSetupToken.updateMany).not.toHaveBeenCalled();
+  });
+});
+
+describe('a non-SUPER_ADMIN must cover what an account can open before resetting it', () => {
+  const HELD = {
+    companyId: '00000000-0000-4000-8000-0000000000c1',
+    role: 'FULL',
+    expiresAt: null,
+    revokedAt: null,
+    passwordAccess: 'inherit',
+  };
+  const member = userRow({ role: 'CONTRACTOR' });
+  /** A later read of the client user sees the role just written, as in a transaction. */
+  function readsItsWrites(prisma: ReturnType<typeof build>['prisma']) {
+    let row = userRow({ role: 'CLIENT_USER' });
+    prisma.user.update.mockImplementation(async ({ data }: { data: Record<string, unknown> }) => (row = { ...row, ...data }));
+    const before = prisma.user.findUnique.getMockImplementation()!;
+    prisma.user.findUnique.mockImplementation(async (a: { where: { id: string } }) =>
+      a.where.id === 'target-1' ? row : before(a),
+    );
+  }
+
+  it.each<[string, ActorInDb]>([
+    ['a membership the actor does not match', { targetMemberships: [HELD] }],
+    ['an entry list the actor is not on, MEMBERSHIP_MANAGE or not', {
+      targetMemberships: [HELD],
+      memberships: [HELD],
+      capabilities: ['USER_MANAGE', 'MEMBERSHIP_MANAGE'],
+      listedEntries: [{ found: 1 }],
+    }],
+  ])('refuses re-invite and MFA reset, and writes nothing: %s', async (_label, db) => {
+    const { svc, prisma, tokens, audit } = build(member, 1, db);
+    const refusal = 'Cannot act on an account that holds access you do not hold';
+    await expect(svc.reissueInvite(OPERATOR_ACTOR, 'target-1', META)).rejects.toThrow(refusal);
+    await expect(svc.resetMfa(OPERATOR_ACTOR, 'target-1', META)).rejects.toThrow(refusal);
+    expect(tokens.issue).not.toHaveBeenCalled();
+    expect(prisma.user.update).not.toHaveBeenCalled();
+    expect(prisma.session.updateMany).not.toHaveBeenCalled();
+    expect(prisma.apiKey.updateMany).not.toHaveBeenCalled();
+    expect(audit.log).not.toHaveBeenCalled();
+  });
+
+  it.each<[string, string, ActorInDb, boolean]>([
+    ['a client user', 'CLIENT_USER', { shownEntries: [{ found: 1 }] }, false],
+    ['a client user', 'CLIENT_USER', { listedEntries: [{ found: 1 }] }, true],
+    ['a contractor', 'CONTRACTOR', { listedEntries: [{ found: 1 }] }, false],
+    ['a contractor', 'CONTRACTOR', { shownEntries: [{ found: 1 }] }, true],
+  ])('asks the password question that applies to %s (%s, %j)', async (_label, role, entries, ok) => {
+    const { svc } = build(userRow({ role }), 1, { targetMemberships: [HELD], memberships: [HELD], ...entries });
+    const act = svc.reissueInvite(OPERATOR_ACTOR, 'target-1', META);
+    if (ok) await expect(act).resolves.toBeDefined();
+    else await expect(act).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
+  describe('create', () => {
+    // The new row is read back as the account the actor must cover.
+    function creating(role: string, globalAccess: string | null, db: ActorInDb = {}) {
+      const built = build(userRow({ role, globalAccess }), 1, db);
+      const byId = built.prisma.user.findUnique.getMockImplementation()!;
+      built.prisma.user.findUnique.mockImplementation(async (a: { where: { id?: string } }) =>
+        a.where.id ? byId(a) : null,
+      );
+      built.prisma.user.create.mockResolvedValue({ id: 'target-1', email: 'n@example.com', name: 'N', role, globalAccess, platformCapabilities: [] });
+      const company = { findUnique: jest.fn().mockResolvedValue({ id: HELD.companyId, archivedAt: null }) };
+      const insert = jest.fn().mockResolvedValue({ id: 'm-1', role: 'READONLY', expiresAt: null });
+      Object.assign(built.prisma, { company });
+      Object.assign(built.prisma.membership, { create: insert });
+      return { ...built, insert };
+    }
+    const input = (over: Record<string, unknown>) => ({ email: 'n@example.com', name: 'N', ...over }) as never;
+    const inCompany = { membership: { companyId: HELD.companyId, role: 'READONLY' } };
+
+    it('refuses an account its creator could never hand a working link for, issuing none', async () => {
+      const { svc, tokens, audit, insert, prisma } = creating('CLIENT_USER', null, {
+        targetMemberships: [HELD],
+        capabilities: ['USER_MANAGE', 'MEMBERSHIP_MANAGE'],
+        shownEntries: [{ found: 1 }],
+      });
+      await expect(svc.create(OPERATOR_ACTOR, input({ role: 'CLIENT_USER', ...inCompany }), META)).rejects.toThrow(
+        'Cannot act on an account that holds access you do not hold',
+      );
+      expect(insert).toHaveBeenCalledTimes(1);
+      expect(insert.mock.invocationCallOrder[0]!).toBeLessThan(prisma.membership.findMany.mock.invocationCallOrder[0]!);
+      expect(tokens.issue).not.toHaveBeenCalled();
+      expect(audit.log).not.toHaveBeenCalled();
+    });
+
+    it('is unchanged for an account without a membership', async () => {
+      for (const [role, access] of [['CLIENT_USER', null], ['CONTRACTOR', null], ['OPERATOR', 'READONLY']] as const) {
+        const { svc, tokens } = creating(role, access);
+        const body = input({ role, ...(access ? { globalAccess: access } : {}) });
+        await expect(svc.create(OPERATOR_ACTOR, body, META)).resolves.toBeDefined();
+        expect(tokens.issue).toHaveBeenCalledTimes(1);
+      }
+    });
+
+    it('is unchanged for a SUPER_ADMIN, with no extra read', async () => {
+      const { svc, tokens, prisma } = creating('CLIENT_USER', null, {
+        targetMemberships: [HELD],
+        shownEntries: [{ found: 1 }],
+      });
+      await expect(svc.create(SUPER_ACTOR, input({ role: 'CLIENT_USER', ...inCompany }), META)).resolves.toBeDefined();
+      expect(tokens.issue).toHaveBeenCalledTimes(1);
+      expect(prisma.membership.findMany).not.toHaveBeenCalled();
+      expect(prisma.$queryRaw).not.toHaveBeenCalled();
+    });
+  });
+
+  it('judges after locking the target row', async () => {
+    const { svc, prisma } = build(member, 1, { targetMemberships: [HELD], memberships: [HELD] });
+    await svc.reissueInvite(OPERATOR_ACTOR, 'target-1', META);
+    expect(prisma.membership.findMany.mock.invocationCallOrder[0]!).toBeGreaterThan(
+      prisma.$queryRaw.mock.invocationCallOrder[0]!,
+    );
+  });
+
+  it('allows both with a matching membership, with MEMBERSHIP_MANAGE, and for a SUPER_ADMIN', async () => {
+    const attempts: Array<[ActorInDb, AuthedUser]> = [
+      [{ targetMemberships: [HELD], memberships: [HELD] }, OPERATOR_ACTOR],
+      [{ targetMemberships: [HELD], capabilities: ['USER_MANAGE', 'MEMBERSHIP_MANAGE'] }, OPERATOR_ACTOR],
+      [{ targetMemberships: [HELD], listedEntries: [{ found: 1 }] }, SUPER_ACTOR],
+    ];
+    for (const [db, actor] of attempts) {
+      const { svc } = build(member, 1, db);
+      await expect(svc.reissueInvite(actor, 'target-1', META)).resolves.toBeDefined();
+      await expect(svc.resetMfa(actor, 'target-1', META)).resolves.toEqual({ ok: true });
+    }
+  });
+
+  it('refuses moving a client user to a staff role, with nothing audited', async () => {
+    const { svc, audit, cache, prisma } = build(userRow({ role: 'CLIENT_USER' }), 1, { targetMemberships: [HELD] });
+    readsItsWrites(prisma);
+    await expect(svc.update(OPERATOR_ACTOR, 'target-1', { role: 'CONTRACTOR' }, META)).rejects.toThrow(
+      'Cannot act on an account that holds access you do not hold',
+    );
+    // Thrown inside the transaction, after the role write: it rolls back.
+    await expect(prisma.$transaction.mock.results[0]!.value).rejects.toBeInstanceOf(ForbiddenException);
+    expect(audit.log).not.toHaveBeenCalled();
+    expect(cache.invalidate).not.toHaveBeenCalled();
+  });
+
+  it('judges a client user leaving the role as the staff account it becomes', async () => {
+    // Listed on an entry: nothing to a client user, access to a contractor.
+    const db = { targetMemberships: [HELD], memberships: [HELD], listedEntries: [{ found: 1 }] };
+    const { svc, prisma } = build(userRow({ role: 'CLIENT_USER' }), 1, db);
+    readsItsWrites(prisma);
+    await expect(svc.update(OPERATOR_ACTOR, 'target-1', { role: 'CONTRACTOR' }, META)).rejects.toBeInstanceOf(
+      ForbiddenException,
+    );
+    const asked = prisma.$queryRaw.mock.calls.map((c) => (c[0] as { strings: string[] }).strings.join('?'));
+    expect(asked.some((q) => /= ANY\(p\.restricted_to_user_ids\)\s+AND NOT/.test(q))).toBe(true);
+  });
+
+  it('leaves what only removes access, and name edits, as they were', async () => {
+    const { svc } = build(member, 1, { targetMemberships: [HELD], listedEntries: [{ found: 1 }] });
+    await expect(svc.update(OPERATOR_ACTOR, 'target-1', { name: 'N' }, META)).resolves.toBeDefined();
+    await expect(svc.deactivate(OPERATOR_ACTOR, 'target-1', META)).resolves.toBeDefined();
+    await expect(svc.update(OPERATOR_ACTOR, 'target-1', { role: 'CLIENT_USER' }, META)).resolves.toBeDefined();
+  });
+});
+
+describe('GET /users/:id names only companies the viewer can open', () => {
+  const SHOWN = { companyId: 'c-own' };
+
+  async function ask(viewer: AuthedUser, targetId = 'target-1') {
+    const { svc, prisma } = build(userRow({ id: targetId, role: 'CONTRACTOR' }), 1, { memberships: [SHOWN] });
+    prisma.membership.count.mockResolvedValue(2);
+    const out = await svc.get(viewer, targetId);
+    const where = prisma.user.findUnique.mock.calls.at(-1)![0].select.memberships.where;
+    return { hidden: out.hiddenMembershipCount, where, prisma };
+  }
+
+  it('filters in the query and counts the rest', async () => {
+    const { hidden, where, prisma } = await ask(actorOf({ globalAccess: 'NONE' }));
+    expect(where).toEqual({ revokedAt: null, companyId: { in: ['c-own'] } });
+    expect(prisma.membership.count).toHaveBeenCalledWith({
+      where: { userId: 'target-1', revokedAt: null, companyId: { notIn: ['c-own'] } },
+    });
+    expect(hidden).toBe(2);
+  });
+
+  it.each<[string, AuthedUser, string]>([
+    ['a SUPER_ADMIN', SUPER_ACTOR, 'target-1'],
+    ['a MEMBERSHIP_MANAGE holder', actorOf({ globalAccess: 'NONE', platformCapabilities: ['USER_MANAGE', 'MEMBERSHIP_MANAGE'] }), 'target-1'],
+    ['an operator who can read every company', OPERATOR_ACTOR, 'target-1'],
+    ['the user themselves', actorOf({ globalAccess: 'NONE' }), 'actor-1'],
+  ])('shows everything to %s', async (_label, viewer, id) => {
+    const { hidden, where, prisma } = await ask(viewer, id);
+    expect(where).toEqual({ revokedAt: null });
+    expect(hidden).toBe(0);
+    expect(prisma.membership.count).not.toHaveBeenCalled();
   });
 });
 

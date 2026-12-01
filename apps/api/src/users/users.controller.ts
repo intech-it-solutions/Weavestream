@@ -63,8 +63,8 @@ export class UsersController {
 
   @Get(':id')
   @RequirePermission('user.manage')
-  async get(@Param('id', new ParseUUIDPipe()) id: string) {
-    return this.users.get(id);
+  async get(@CurrentUser() viewer: AuthedUser, @Param('id', new ParseUUIDPipe()) id: string) {
+    return this.users.get(viewer, id);
   }
 
   @Post()

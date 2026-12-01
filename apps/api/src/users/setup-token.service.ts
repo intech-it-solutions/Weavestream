@@ -27,7 +27,8 @@ export class SetupTokenService {
   /**
    * Invalidates any existing unconsumed token for this user and mints a
    * fresh one. Returns the plaintext token (only ever visible here — the
-   * DB stores the sha256).
+   * DB stores the sha256). `createdBy` is judged again at redemption, so a
+   * link always has an issuer.
    *
    * Pass `client` to write through the caller's transaction, so the token
    * commits or rolls back with the caller's own checks and writes. Without
@@ -35,7 +36,7 @@ export class SetupTokenService {
    */
   async issue(
     userId: string,
-    createdBy: string | null,
+    createdBy: string,
     client?: Prisma.TransactionClient,
   ): Promise<{ token: string; expiresAt: Date; url: string }> {
     const token = randomBytes(TOKEN_BYTES).toString('base64url');

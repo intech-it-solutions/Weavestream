@@ -930,14 +930,18 @@ describe('AuthService.issueSession (shared by password and SSO sign-in)', () => 
 // both mint a session.
 function makeInviteService(
   opts: {
-    lookup?: { row: { id: string; userId: string }; valid: boolean } | null;
+    lookup?: { row: { id: string; userId: string; createdBy?: string | null }; valid: boolean } | null;
     user?: Record<string, unknown> | null;
+    /** The user who issued the link, as they are now. */
+    issuer?: Record<string, unknown> | null;
+    /** Active memberships, by user id. */
+    memberships?: Record<string, unknown[]>;
     consumeCount?: number;
   } = {},
 ) {
   const lookup =
     opts.lookup === undefined
-      ? { row: { id: 'st-1', userId: 'u-1' }, valid: true }
+      ? { row: { id: 'st-1', userId: 'u-1', createdBy: 'issuer-1' }, valid: true }
       : opts.lookup;
   const userRow =
     opts.user === undefined
@@ -946,11 +950,17 @@ function makeInviteService(
           email: 'u@example.com',
           name: 'U',
           role: 'OPERATOR',
+          globalAccess: 'NONE',
+          platformCapabilities: [],
           isActive: true,
           uiTheme: 'SYSTEM',
           uiAccent: 'BLUE',
         }
       : opts.user;
+  const issuerRow =
+    opts.issuer === undefined
+      ? { id: 'issuer-1', role: 'SUPER_ADMIN', globalAccess: null, platformCapabilities: [], isActive: true }
+      : opts.issuer;
   const prisma: {
     user: { findUnique: jest.Mock; update: jest.Mock };
     userSetupToken: { updateMany: jest.Mock };
@@ -959,11 +969,21 @@ function makeInviteService(
     mcpConnection: { findMany: jest.Mock; updateMany: jest.Mock };
     oAuthArtifact: { deleteMany: jest.Mock };
     session: { create: jest.Mock; updateMany: jest.Mock };
+    membership: { findMany: jest.Mock };
+    systemSetting: { findUnique: jest.Mock };
     $queryRaw: jest.Mock;
     $transaction: jest.Mock;
   } = {
+    membership: {
+      findMany: jest.fn(async ({ where }: { where: { userId: string } }) => opts.memberships?.[where.userId] ?? []),
+    },
+    systemSetting: {
+      findUnique: jest.fn().mockResolvedValue({ passwordAccessMode: 'all_users', passwordAccessUserIds: [] }),
+    },
     user: {
-      findUnique: jest.fn().mockResolvedValue(userRow),
+      findUnique: jest.fn(async ({ where }: { where: { id: string } }) =>
+        where.id === 'issuer-1' ? issuerRow : userRow,
+      ),
       update: jest.fn().mockResolvedValue({ id: 'u-1' }),
     },
     userSetupToken: {
@@ -982,8 +1002,10 @@ function makeInviteService(
       updateMany: jest.fn().mockResolvedValue({ count: 2 }),
     },
     // The user-row lock taken before the token is consumed: one row means
-    // the user exists.
-    $queryRaw: jest.fn().mockResolvedValue([{ id: 'locked' }]),
+    // the user exists. No password lookup finds an entry.
+    $queryRaw: jest.fn(async (sql: { strings: readonly string[] }): Promise<unknown[]> =>
+      /FROM passwords/.test(sql.strings.join('')) ? [] : [{ id: 'locked' }],
+    ),
     // Pass the same mock object as the transaction client so the guarded
     // tx.userSetupToken.updateMany above is the one asserted below.
     $transaction: jest.fn(async (fn: (tx: unknown) => unknown) => fn(prisma)),
@@ -1172,5 +1194,107 @@ describe('AuthService.acceptInvite', () => {
 
     expect(prisma.$transaction).not.toHaveBeenCalled();
     expect(prisma.userSetupToken.updateMany).not.toHaveBeenCalled();
+  });
+
+  describe('judges the issuer again, as they are now', () => {
+    const MANAGER = {
+      id: 'issuer-1',
+      role: 'OPERATOR',
+      globalAccess: 'NONE',
+      platformCapabilities: ['USER_MANAGE'],
+      isActive: true,
+    };
+    const HELD = {
+      companyId: '00000000-0000-4000-8000-0000000000c1',
+      role: 'READONLY',
+      expiresAt: null,
+      revokedAt: null,
+      passwordAccess: 'inherit',
+    };
+    const accept = (svc: AuthService) => svc.acceptInvite('tok', 'new-password', '1.2.3.4', 'jest');
+    const raised = (over: Record<string, unknown>) => ({
+      id: 'u-1',
+      email: 'u@example.com',
+      name: 'U',
+      role: 'OPERATOR',
+      globalAccess: 'NONE',
+      platformCapabilities: [],
+      isActive: true,
+      uiTheme: 'SYSTEM',
+      uiAccent: 'BLUE',
+      ...over,
+    });
+
+    it.each<[string, NonNullable<Parameters<typeof makeInviteService>[0]>]>([
+      ['the issuer is deactivated', { issuer: { ...MANAGER, isActive: false } }],
+      ['the issuer lost USER_MANAGE', { issuer: { ...MANAGER, platformCapabilities: ['AUDIT_READ'] } }],
+      ['the issuer became a client user', { issuer: { ...MANAGER, role: 'CLIENT_USER' } }],
+      ['the issuer was demoted from super admin', { issuer: { ...MANAGER, platformCapabilities: [] } }],
+      ['the issuer row is gone', { issuer: null }],
+      [
+        'the link has no issuer',
+        { lookup: { row: { id: 'st-1', userId: 'u-1', createdBy: null }, valid: true } },
+      ],
+      ['the account became a super admin', { issuer: MANAGER, user: raised({ role: 'SUPER_ADMIN' }) }],
+      ['the account gained a capability', { issuer: MANAGER, user: raised({ platformCapabilities: ['AUDIT_READ'] }) }],
+      ['the account gained global access', { issuer: MANAGER, user: raised({ globalAccess: 'READONLY' }) }],
+      ['the account gained a membership', { issuer: MANAGER, memberships: { 'u-1': [HELD] } }],
+    ])('refuses like a dead link and changes nothing when %s', async (_label, opts) => {
+      const { svc, prisma, audit } = makeInviteService(opts);
+      const err = await accept(svc).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(BadRequestException);
+      expect((err as BadRequestException).message).toBe('Setup link is invalid or expired');
+      expect(prisma.userSetupToken.updateMany).not.toHaveBeenCalled();
+      expect(prisma.user.update).not.toHaveBeenCalled();
+      expect(prisma.session.updateMany).not.toHaveBeenCalled();
+      expect(prisma.session.create).not.toHaveBeenCalled();
+      expect(audit.log).not.toHaveBeenCalled();
+    });
+
+    it('accepts a link whose issuer still covers the account', async () => {
+      const { svc, prisma } = makeInviteService({
+        issuer: MANAGER,
+        memberships: { 'u-1': [HELD], 'issuer-1': [HELD] },
+      });
+      await expect(accept(svc)).resolves.toMatchObject({ accessToken: 'access-jwt' });
+      // On the locked row, before the token is touched.
+      const judged = prisma.membership.findMany.mock.invocationCallOrder[0]!;
+      expect(judged).toBeGreaterThan(prisma.$queryRaw.mock.invocationCallOrder[0]!);
+      expect(judged).toBeLessThan(prisma.userSetupToken.updateMany.mock.invocationCallOrder[0]!);
+    });
+
+    it("accepts a user manager's link for their own account", async () => {
+      const self = raised({ platformCapabilities: ['USER_MANAGE'] });
+      const { svc } = makeInviteService({
+        lookup: { row: { id: 'st-1', userId: 'u-1', createdBy: 'u-1' }, valid: true },
+        user: self,
+        memberships: { 'u-1': [HELD] },
+      });
+      await expect(accept(svc)).resolves.toMatchObject({ accessToken: 'access-jwt' });
+    });
+
+    it('shows the link as invalid, exactly like an expired one, and shows a good one', async () => {
+      const ROW = {
+        id: 'st-1',
+        userId: 'u-1',
+        createdBy: 'issuer-1',
+        expiresAt: new Date(),
+        user: { email: 'u@example.com', name: 'U' },
+      };
+      const show = (over: object) =>
+        makeInviteService({ lookup: { row: ROW, valid: true }, issuer: MANAGER, ...over }).svc.inviteLookup('tok');
+      expect(await show({ lookup: { row: ROW, valid: false } })).toEqual({ valid: false });
+      expect(await show({ issuer: { ...MANAGER, isActive: false } })).toEqual({ valid: false });
+      expect(await show({ memberships: { 'u-1': [HELD] } })).toEqual({ valid: false });
+      expect(await show({ lookup: { row: { ...ROW, createdBy: null }, valid: true } })).toEqual({ valid: false });
+      expect(await show({})).toEqual({ valid: true, email: 'u@example.com', name: 'U', expiresAt: ROW.expiresAt });
+    });
+
+    it('does not turn another failure into a dead link', async () => {
+      const { svc, prisma } = makeInviteService({ issuer: MANAGER });
+      prisma.membership.findMany.mockRejectedValue(new Error('database gone'));
+      await expect(accept(svc)).rejects.toThrow('database gone');
+      await expect(svc.inviteLookup('tok')).rejects.toThrow('database gone');
+    });
   });
 });

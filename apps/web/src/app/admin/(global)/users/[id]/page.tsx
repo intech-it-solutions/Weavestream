@@ -139,7 +139,7 @@ export default async function UserDetailPage({
             ) : null}
           </div>
         </Panel>
-        <Panel title={`Memberships (${user.memberships.filter((m) => !m.revokedAt).length})`} noPad>
+        <Panel title={`Memberships (${user.memberships.filter((m) => !m.revokedAt).length + (user.hiddenMembershipCount ?? 0)})`} noPad>
           <UserMembershipsList user={user} me={me} canManageUser={manage} />
         </Panel>
       </PageBody>

@@ -53,6 +53,8 @@ export type UserDetail = UserListItem & {
     createdAt: string;
     company: { id: string; name: string; slug: string; archivedAt: string | null };
   }>;
+  /** Memberships of companies the viewer cannot open, left out above. */
+  hiddenMembershipCount?: number;
 };
 
 export type AuditEntry = {

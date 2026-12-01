@@ -47,6 +47,14 @@ describe('assertActorMayManageTarget', () => {
       ForbiddenException,
     );
   });
+  it('counts a globalAccess left on a target of any role: other code honours it', () => {
+    for (const role of ['CONTRACTOR', 'CLIENT_USER'] as const) {
+      expect(() => assertActorMayManageTarget(OPERATOR, target({ role, globalAccess: 'FULL' }))).toThrow(
+        ForbiddenException,
+      );
+      expect(() => assertActorMayManageTarget(OPERATOR, target({ role, globalAccess: 'READONLY' }))).not.toThrow();
+    }
+  });
   it('treats an actor with no globalAccess as NONE', () => {
     expect(() =>
       assertActorMayManageTarget({ ...OPERATOR, globalAccess: null }, target({ role: 'OPERATOR', globalAccess: 'READONLY' })),

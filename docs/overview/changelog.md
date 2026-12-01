@@ -31,9 +31,17 @@ All notable changes to Weavestream are documented here. The format follows [Keep
 
 - **Client users reach only a written list of routes.** Everything else is refused, including AI chat, AI apps, API keys, IPAM, expiries, related items, tags, stars, exports and version history. Search is open to them and finds only what they are shown. Client users are read-only whatever their membership says, see only a company's name and logo, and no longer see domain check details.
 - **Files follow the record they belong to.** Client users can open a file only when its record is shown; a file that was in a hidden field stays closed even after version history is redacted or pruned. Lists start only from a record the client user can see, and a lapsed company membership is no longer named to its holder. Photo pages no longer reveal by their size that hidden files exist.
-- **Managing accounts follows your own access.** Unless you are a super admin, you can no longer edit, reset or sign out an account that holds platform capabilities or default company access you do not hold (company memberships and password allow-lists are not compared). Creating a user together with a company membership now also needs `MEMBERSHIP_MANAGE` and a step-up confirmation, and giving an account more access, or changing it from a client user, voids setup links that someone else issued for it. See [Who can manage which account](/guides/permissions/#who-can-manage-which-account).
+- **Managing accounts follows your own access.** Unless you are a super admin, you can no longer edit, reset or sign out an account that holds platform capabilities or default company access you do not hold. You can no longer generate a setup or password reset link, reset MFA, or move a client user to a staff role for an account that can open companies or passwords you cannot; `MEMBERSHIP_MANAGE` lifts the company part, but not password access lists. A setup link is checked again when it is used and is invalid if the person who generated it could not generate it now, and the user page names only companies you can open. Creating a user together with a company membership now also needs `MEMBERSHIP_MANAGE` and a step-up confirmation, and giving an account more access, or changing it from a client user, voids setup links that someone else issued for it. See [Who can manage which account](/guides/permissions/#who-can-manage-which-account).
 - **Client users and files.** Client users can no longer open files of an asset that was permanently deleted, hidden fields are recognised more consistently, and a copied asset leaves out attachments that belong or belonged to a hidden, archived or deleted field; the copy is then reported as incomplete and a move keeps the original.
 - **Request logging handles very long addresses without slowing down.**
+- **Many password link requests at once no longer exhaust the database connections.**
+- **The outbound request guard also blocks IPv6 addresses that embed an IPv4 address** (IPv4-compatible, IPv4-translated, 6to4, local-use NAT64) and deprecated site-local addresses.
+- **An expired membership no longer lets you star a company's records.**
+- **Domain monitoring refuses new names that a URL reads as an IP address**, such as `127.0x1`. A domain stored earlier can still be edited while its name is unchanged.
+
+### Fixed
+
+- **A request body that is too large or cannot be read gets a clear client error (400, 403, 413 or 415)** instead of a server error.
 
 ## [1.14.0] - 2026-11-29
 

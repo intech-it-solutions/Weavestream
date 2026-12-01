@@ -43,8 +43,8 @@ function capabilitiesBeyond(
 }
 
 /**
- * Is `access` above `base`'s own level? `globalAccess` counts for an OPERATOR
- * only, as in the permission resolver.
+ * Is `access` above `base`'s own level? `base`'s `globalAccess` counts for an
+ * OPERATOR only, as in the permission resolver.
  */
 function globalAccessBeyond(
   base: Pick<TargetAuthority, 'role' | 'globalAccess'>,
@@ -55,13 +55,15 @@ function globalAccessBeyond(
 
 /**
  * True when `account` holds something `base` does not: a platform capability
- * (checked whatever the role, as the permission resolver does) or, for an
- * OPERATOR, a higher `globalAccess`. SUPER_ADMIN is not judged here.
+ * or a higher `globalAccess`. Both count whatever the account's role: the
+ * permission resolver honours the first that way, the tenant scope check the
+ * second. SUPER_ADMIN is not judged here. Memberships and password access
+ * are `assertActorCoversAccountReach`.
  */
 export function exceedsAuthority(base: TargetAuthority, account: TargetAuthority): boolean {
   return (
     capabilitiesBeyond(base, account.platformCapabilities).length > 0 ||
-    (account.role === 'OPERATOR' && globalAccessBeyond(base, account.globalAccess))
+    globalAccessBeyond(base, account.globalAccess)
   );
 }
 

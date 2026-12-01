@@ -7,6 +7,7 @@ import {
   Logger,
   UnauthorizedException,
 } from '@nestjs/common';
+import type { Prisma } from '@prisma/client';
 import { SsoConfigService } from '../sso/sso-config.service.js';
 import type { UiTheme, UiAccent } from '@weavestream/shared';
 import { PrismaService } from '../prisma/prisma.service.js';
@@ -23,6 +24,7 @@ import { SetupTokenService } from '../users/setup-token.service.js';
 import { themeFromDb, accentFromDb } from './ui-preferences.mapping.js';
 import { clientCompanyWhere, isClientReader } from '../client-visibility/client-visibility.js';
 import type { AuthedUser } from '../common/current-user.decorator.js';
+import { assertSetupLinkIssuerStillCovers } from '../rbac/account-reach.js';
 import { lockUserForAuthorityChange, revokeDelegatedAccessForUser } from './revoke-api-keys.js';
 import { effectiveSession } from './session-policy.js';
 
@@ -512,7 +514,7 @@ export class AuthService {
 
   async inviteLookup(token: string) {
     const out = await this.setupTokens.lookup(token);
-    if (!out || !out.valid) {
+    if (!out || !out.valid || !(await this.issuerStillCovers(this.prisma, out.row))) {
       return { valid: false } as const;
     }
     return {
@@ -521,6 +523,20 @@ export class AuthService {
       name: out.row.user.name,
       expiresAt: out.row.expiresAt,
     };
+  }
+
+  /** Only a refusal makes a link dead; any other failure propagates. */
+  private async issuerStillCovers(
+    db: Prisma.TransactionClient,
+    link: { userId: string; createdBy: string | null },
+  ): Promise<boolean> {
+    try {
+      await assertSetupLinkIssuerStillCovers(db, link.createdBy, link.userId);
+      return true;
+    } catch (err) {
+      if (err instanceof ForbiddenException) return false;
+      throw err;
+    }
   }
 
   async acceptInvite(
@@ -555,6 +571,13 @@ export class AuthService {
         select: { isActive: true },
       });
       if (!locked || !locked.isActive) {
+        throw new BadRequestException('Setup link is invalid or expired');
+      }
+
+      // Judged again on the locked row, against the issuer as they are now:
+      // either account may have changed since the link was issued. A refusal
+      // looks like any other dead link and leaves the token as it was.
+      if (!(await this.issuerStillCovers(tx, lookup.row))) {
         throw new BadRequestException('Setup link is invalid or expired');
       }
 

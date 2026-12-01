@@ -27,6 +27,9 @@ import {
   exceedsAuthority,
   lockSuperAdminRoster,
 } from '../rbac/actor-authority.js';
+import { assertActorCoversAccountReach } from '../rbac/account-reach.js';
+import { isInternalRole } from '../rbac/internal-role.js';
+import { allowedCompanyIds } from '../rbac/permission.service.js';
 
 /**
  * The user fields an admin route may return. An explicit allowlist, applied
@@ -107,13 +110,18 @@ export class UsersService {
     };
   }
 
-  async get(id: string) {
+  /**
+   * Memberships of companies the viewer cannot open are left out and only
+   * counted: holding `user.manage` does not disclose company names.
+   */
+  async get(viewer: AuthedUser, id: string) {
+    const visible = await this.membershipCompaniesVisibleTo(viewer, id);
     const user = await this.prisma.user.findUnique({
       where: { id },
       select: {
         ...ADMIN_USER_SELECT,
         memberships: {
-          where: { revokedAt: null },
+          where: { revokedAt: null, ...(visible ? { companyId: { in: visible } } : {}) },
           select: {
             id: true,
             role: true,
@@ -132,7 +140,20 @@ export class UsersService {
       },
     });
     if (!user) throw new NotFoundException();
-    return user;
+    const hiddenMembershipCount = visible
+      ? await this.prisma.membership.count({
+          where: { userId: id, revokedAt: null, companyId: { notIn: visible } },
+        })
+      : 0;
+    return { ...user, hiddenMembershipCount };
+  }
+
+  /** `null`: no filter. A membership manager can already list them all. */
+  private async membershipCompaniesVisibleTo(viewer: AuthedUser, userId: string): Promise<string[] | null> {
+    if (viewer.id === userId) return null;
+    if (isInternalRole(viewer.role) && viewer.platformCapabilities.includes('MEMBERSHIP_MANAGE')) return null;
+    const allowed = await allowedCompanyIds(this.prisma, viewer);
+    return allowed && [...allowed];
   }
 
   async create(
@@ -223,6 +244,10 @@ export class UsersService {
           select: { id: true, role: true, expiresAt: true },
         });
       }
+
+      // Redemption asks the same of the issuer, so without this the link
+      // could be handed out and never work.
+      await assertActorCoversAccountReach(tx, actor, createdUser.id);
 
       // In the transaction: the account is not visible to anyone until it
       // commits, so no edit can land between it and its first link.
@@ -485,6 +510,10 @@ export class UsersService {
       // named because SQL `<>` skips it.
       const leavesClientRole =
         isRoleChange && before.role === 'CLIENT_USER' && input.role !== 'SUPER_ADMIN';
+      // So the actor must cover what the account reaches as written: FULL
+      // memberships, staff password access, lists that name it. Judged on
+      // the new row; a refusal rolls it back.
+      if (leavesClientRole) await assertActorCoversAccountReach(tx, actor, id);
       if (leavesClientRole || exceedsAuthority(before, row)) {
         await tx.userSetupToken.updateMany({
           where: {
@@ -667,6 +696,7 @@ export class UsersService {
         const user = await tx.user.findUnique({ where: { id } });
         if (!user) throw new NotFoundException();
         assertActorMayManageTarget(actor, user);
+        await assertActorCoversAccountReach(tx, actor, id);
         if (!user.isActive) throw new ForbiddenException('User is deactivated');
 
         // A re-invite answers a lost password or a suspected compromise. Kill
@@ -731,6 +761,7 @@ export class UsersService {
       const before = await tx.user.findUnique({ where: { id } });
       if (!before) throw new NotFoundException();
       assertActorMayManageTarget(actor, before);
+      await assertActorCoversAccountReach(tx, actor, id);
 
       await tx.user.update({
         where: { id },

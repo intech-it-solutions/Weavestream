@@ -335,8 +335,12 @@ export function UserMembershipsList({
   // empty list = access to ALL companies; a contractor/client without
   // memberships has access to NOTHING. Spell that out instead of the
   // ambiguous "no memberships yet".
+  const hiddenCount = user.hiddenMembershipCount ?? 0;
+  const hiddenWord = lower(hiddenCount === 1 ? term.one : term.other);
   let emptyText: string;
-  if (user.role === 'SUPER_ADMIN') {
+  if (hiddenCount > 0) {
+    emptyText = `This user has memberships in ${hiddenCount} ${hiddenWord}, none of which you can open.`;
+  } else if (user.role === 'SUPER_ADMIN') {
     emptyText = `No ${orgWord} memberships — super admins have full access to every ${orgWord}.`;
   } else if (user.role === 'OPERATOR') {
     const ga = user.globalAccess ?? 'NONE';
@@ -468,6 +472,18 @@ export function UserMembershipsList({
           );
         }}
       />
+      {hiddenCount > 0 && active.length > 0 && (
+        <div
+          style={{
+            padding: 10,
+            borderTop: '1px solid var(--line)',
+            fontSize: 12,
+            color: 'var(--dim)',
+          }}
+        >
+          and {hiddenCount} more {hiddenWord} you can&apos;t open
+        </div>
+      )}
 
       <AttachDialog
         open={addOpen}
