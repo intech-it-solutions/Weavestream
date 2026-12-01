@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 
 export const metadata: Metadata = { title: 'Photos' };
-import { getMe } from '../../../../../lib/server-api/auth';
+import { requireMe } from '../../../../../lib/server-api/auth';
 import { getSettings } from '../../../../../lib/server-api/settings';
 import { getCompanyDetail } from '../../../../../lib/server-api/companies';
 import { throwUnlessFound } from '../../../../../lib/server-api/core';
@@ -37,7 +37,7 @@ export default async function CompanyPhotosPage({
 }) {
   const { id: companyId } = await params;
   const sp = await searchParams;
-  await getMe();
+  await requireMe();
   const term = buildTerm(await getSettings());
 
   const companyRes = await getCompanyDetail(companyId);

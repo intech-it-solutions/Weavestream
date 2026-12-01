@@ -1,3 +1,4 @@
+import { requireMe } from '../../../../../../lib/server-api/auth';
 import { getCompanyDetail } from '../../../../../../lib/server-api/companies';
 import {
   getActiveLayouts,
@@ -19,6 +20,7 @@ export default async function NewAssetPage({
   params: Promise<{ id: string }>;
   searchParams: Promise<{ layout?: string }>;
 }) {
+  await requireMe();
   const { id: companyId } = await params;
   const { layout: layoutId } = await searchParams;
 

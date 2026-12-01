@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import { requireMe } from '../../../../../lib/server-api/auth';
 import { getSettings } from '../../../../../lib/server-api/settings';
 import { getCompanyDetail } from '../../../../../lib/server-api/companies';
 import { listExpirations } from '../../../../../lib/server-api/admin';
@@ -25,6 +26,7 @@ export default async function CompanyExpirationsPage({
   params: Promise<{ id: string }>;
   searchParams: Promise<{ dismissed?: string }>;
 }) {
+  await requireMe();
   const { id: companyId } = await params;
   const showDismissed = (await searchParams).dismissed === '1';
   const term = buildTerm(await getSettings());

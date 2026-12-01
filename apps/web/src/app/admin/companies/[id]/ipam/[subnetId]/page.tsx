@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
-import { requireMe } from '../../../../../../lib/server-api/auth';
+import { getMeForMetadata, requireMe } from '../../../../../../lib/server-api/auth';
 import { getSettings } from '../../../../../../lib/server-api/settings';
 import { getCompanyDetail } from '../../../../../../lib/server-api/companies';
 import {
@@ -20,6 +20,7 @@ export async function generateMetadata({
 }: {
   params: Promise<{ id: string; subnetId: string }>;
 }): Promise<Metadata> {
+  if (!(await getMeForMetadata())) return { title: 'Subnet' };
   const { id, subnetId } = await params;
   const detail = await forMetadata(() => getSubnetDetail(id, subnetId));
   return { title: detail?.subnet.name ?? 'Subnet' };

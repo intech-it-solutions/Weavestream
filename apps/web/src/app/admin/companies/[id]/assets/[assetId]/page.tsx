@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import React from 'react';
-import { requireMe } from '../../../../../../lib/server-api/auth';
+import { getMeForMetadata, requireMe } from '../../../../../../lib/server-api/auth';
 import { getSettings } from '../../../../../../lib/server-api/settings';
 import { getCompanyDetail } from '../../../../../../lib/server-api/companies';
 import { getAsset } from '../../../../../../lib/server-api/assets';
@@ -43,6 +43,7 @@ export async function generateMetadata({
 }: {
   params: Promise<{ id: string; assetId: string }>;
 }): Promise<Metadata> {
+  if (!(await getMeForMetadata())) return {};
   const { id, assetId } = await params;
   const asset = await forMetadata(() => getAsset(id, assetId));
   return asset ? { title: asset.name } : {};

@@ -1,4 +1,5 @@
 import { notFound } from 'next/navigation';
+import { requireMe } from '../../../../../../../lib/server-api/auth';
 import { getSettings } from '../../../../../../../lib/server-api/settings';
 import {
   getCompanyDetail,
@@ -15,6 +16,7 @@ export default async function EditArticlePage({
 }: {
   params: Promise<{ id: string; articleId: string }>;
 }) {
+  await requireMe();
   const { id: companyId, articleId } = await params;
 
   const [companyRes, folders, article, settings] = await Promise.all([

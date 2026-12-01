@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import type { ReactNode } from 'react';
 import { CompanyShell } from '../../../../components/shell/company-shell';
-import { getMe } from '../../../../lib/server-api/auth';
+import { getMe, getMeForMetadata } from '../../../../lib/server-api/auth';
 import { getSettings } from '../../../../lib/server-api/settings';
 import { getCompanyDetail } from '../../../../lib/server-api/companies';
 import { getActiveLayouts } from '../../../../lib/server-api/layouts';
@@ -31,6 +31,7 @@ export async function generateMetadata({
 }: {
   params: Promise<{ id: string }>;
 }): Promise<Metadata> {
+  if (!(await getMeForMetadata())) return {};
   const { id } = await params;
   const res = await getCompanyDetail(id);
   const name = res.data?.name;
@@ -53,9 +54,10 @@ export default async function CompanyScopedLayout({
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
+  const me = await getMe();
+  if (!me) notFound();
 
   const [
-    me,
     settings,
     companyRes,
     layouts,
@@ -64,7 +66,6 @@ export default async function CompanyScopedLayout({
     passwordList,
     subnetList,
   ] = await Promise.all([
-    getMe(),
     getSettings(),
     getCompanyDetail(id),
     getActiveLayouts(),
@@ -73,7 +74,6 @@ export default async function CompanyScopedLayout({
     getCompanyActivePasswords(id),
     getCompanySubnetsBasic(id),
   ]);
-  if (!me) notFound();
   // `throwUnlessFound` maps 404s to `notFound()`, 429s to a dedicated
   // `RateLimitedError` boundary, and network outages to
   // `ApiUnavailableError` — replacing the old `if (!ok || !data) notFound()`

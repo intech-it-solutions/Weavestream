@@ -1,4 +1,5 @@
 import { notFound } from 'next/navigation';
+import { requireMe } from '../../../../../../../lib/server-api/auth';
 import {
   getCompanyDetail,
 } from '../../../../../../../lib/server-api/companies';
@@ -13,6 +14,7 @@ export default async function EditAssetPage({
 }: {
   params: Promise<{ id: string; assetId: string }>;
 }) {
+  await requireMe();
   const { id: companyId, assetId } = await params;
   const companyRes = await getCompanyDetail(companyId);
   const company = throwUnlessFound(companyRes, `/companies/${companyId}`);

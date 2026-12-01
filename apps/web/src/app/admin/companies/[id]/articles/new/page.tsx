@@ -1,3 +1,4 @@
+import { requireMe } from '../../../../../../lib/server-api/auth';
 import { getSettings } from '../../../../../../lib/server-api/settings';
 import { getCompanyDetail } from '../../../../../../lib/server-api/companies';
 import {
@@ -13,6 +14,7 @@ export default async function NewArticlePage({
   params: Promise<{ id: string }>;
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
+  await requireMe();
   const { id: companyId } = await params;
   const sp = await searchParams;
 

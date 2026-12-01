@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
-import { requireMe } from '../../../../../../lib/server-api/auth';
+import { getMeForMetadata, requireMe } from '../../../../../../lib/server-api/auth';
 import { getSettings } from '../../../../../../lib/server-api/settings';
 import { getCompanyDetail } from '../../../../../../lib/server-api/companies';
 import { getActiveLayouts } from '../../../../../../lib/server-api/layouts';
@@ -48,6 +48,7 @@ export async function generateMetadata({
 }: {
   params: Promise<{ id: string; layoutSlug: string }>;
 }): Promise<Metadata> {
+  if (!(await getMeForMetadata())) return {};
   const { id, layoutSlug } = await params;
   const ctx = await forMetadata(() => loadContext(id, layoutSlug));
   if (!ctx) return {};
