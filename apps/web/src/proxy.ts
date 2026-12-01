@@ -10,7 +10,7 @@ import {
   UNKNOWN_CLIENT_IP,
   boundInboundXff,
   normalizeClientIp,
-  resolveClientIpFromXff,
+  resolveClientIp,
 } from './lib/client-ip';
 import { buildCsp } from './lib/csp';
 import { isPasswordLinkPath } from './lib/password-link-paths';
@@ -66,6 +66,10 @@ export async function proxy(req: NextRequest, event: NextFetchEvent) {
   // on the propagated request headers so any downstream code that
   // forgets to use the resolved header can't be tricked.
   //
+  // With `CLIENT_IP_HEADER=cf-connecting-ip` the address comes from
+  // `CF-Connecting-IP` instead, when it is one plain address. Enable that
+  // only when Cloudflare is the sole way in; see `resolveClientIp`.
+  //
   // `X-Real-IP` is deliberately never read. Next.js fills a missing
   // `x-forwarded-for` with the TCP peer before this proxy runs (the
   // router invokes the proxy through `base-server.js`
@@ -75,7 +79,7 @@ export async function proxy(req: NextRequest, event: NextFetchEvent) {
   // `X-Forwarded-For` — see docs/deployment/tls.
   const inboundXff = req.headers.get('x-forwarded-for');
   const resolvedClientIp = normalizeClientIp(
-    resolveClientIpFromXff(inboundXff) ?? UNKNOWN_CLIENT_IP,
+    resolveClientIp(req.headers) ?? UNKNOWN_CLIENT_IP,
   );
   requestHeaders.set(RESOLVED_CLIENT_IP_HEADER, resolvedClientIp);
   requestHeaders.set('x-forwarded-for', resolvedClientIp);

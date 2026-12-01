@@ -1,3 +1,5 @@
+import { isIP } from 'node:net';
+
 // Resolve the real client IP from inbound forwarded headers, using the
 // operator-configured `TRUST_PROXY_HOPS` (number of trusted edge
 // proxies between the internet and this web container).
@@ -83,6 +85,19 @@ export function resolveClientIpFromXff(
   return entries[idx] ?? null;
 }
 
+// The client IP from the request headers, as `proxy.ts` resolves it.
+// `CLIENT_IP_HEADER=cf-connecting-ip` reads Cloudflare's header when it
+// holds exactly one plain address; anything else falls back to the
+// `X-Forwarded-For` chain. Any other setting value means off.
+export function resolveClientIp(headers: Pick<Headers, 'get'>): string | null {
+  if (trustProxyHops() <= 0) return null;
+  if (process.env.CLIENT_IP_HEADER?.trim().toLowerCase() === 'cf-connecting-ip') {
+    const ip = headers.get('cf-connecting-ip')?.trim();
+    if (ip && isIP(ip) && !ip.includes('%')) return ip;
+  }
+  return resolveClientIpFromXff(headers.get('x-forwarded-for'));
+}
+
 // Strip the IPv4-mapped IPv6 prefix (`::ffff:1.2.3.4` → `1.2.3.4`).
 // Matches `normalizeIp` in `apps/api/src/common/request-meta.ts` so the
 // same client never splits between the v4 and v4-in-v6 representations
@@ -99,11 +114,11 @@ export function normalizeClientIp(ip: string | null | undefined): string {
 // Pull the resolved client IP that `proxy.ts` stashed on the inbound
 // request headers, falling back to a fresh resolve (in case the
 // caller is reached via a code path that bypasses `proxy.ts`). Reads
-// `X-Forwarded-For` only, like `proxy.ts` — see the note there on why
-// `X-Real-IP` is never consulted.
+// the same headers as `resolveClientIp`: `X-Forwarded-For`, or
+// `CF-Connecting-IP` when `CLIENT_IP_HEADER` opts in. `X-Real-IP` is
+// never consulted — see the note in `proxy.ts`.
 export function getResolvedClientIp(headers: Headers): string {
   const stashed = headers.get(RESOLVED_CLIENT_IP_HEADER);
   if (stashed) return normalizeClientIp(stashed);
-  const xff = headers.get('x-forwarded-for');
-  return normalizeClientIp(resolveClientIpFromXff(xff));
+  return normalizeClientIp(resolveClientIp(headers));
 }

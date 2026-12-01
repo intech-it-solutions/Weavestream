@@ -128,6 +128,7 @@ The global throttler keys on `req.user.id` for authenticated requests. For unaut
 | Variable | Default | Notes |
 |---|---|---|
 | `TRUST_PROXY_HOPS` | `1` | Trusted reverse-proxy hops in front of the `web` container. `1` = one reverse proxy (default), `2` = CDN → proxy, `0` = `web` exposed directly. Setting it too high lets an upstream forge the client IP; too low collapses every request into one rate-limit bucket. Range: 0–10. See [TLS & Reverse Proxy](/deployment/tls/). |
+| `CLIENT_IP_HEADER` | _(empty)_ | Take the visitor address from a header Cloudflare sets instead of `X-Forwarded-For`. Only `cf-connecting-ip` is accepted; any other value is off. Use it only when every request reaches `web` through Cloudflare and nothing else can, or a caller can fake its address. If a Cloudflare Worker forwards requests from the same zone, Cloudflare fills this header from the forwarded request's `x-real-ip`, so the Worker must set `x-real-ip` to the visitor's `CF-Connecting-IP` itself. |
 | `WEB_ALLOWED_DEV_ORIGINS` | _(empty)_ | **Dev only**, ignored in production builds. Comma-separated origins allowed to fetch Next.js dev resources (HMR) from a non-localhost host. See [Development Setup](/development/). |
 
 ## Egress / SSRF Guard
