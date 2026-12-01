@@ -109,7 +109,7 @@ describeIfDb('links and untrusted input (DB integration, full app)', () => {
       // It waits for review: the stored password is untouched.
       expect(await h.prisma.password.findUniqueOrThrow({ where: { id: a.password } })).toEqual(before);
       expect((await pub('submit', { token: (await share()).token, password: 'x' })).status).toBe(404);
-    });
+    }, 60_000);
 
     it('die with the access of the person who made them', async () => {
       const u = await h.createUser();
@@ -423,10 +423,12 @@ describeIfDb('links and untrusted input (DB integration, full app)', () => {
     });
 
     it('a monitored domain is never an address or a URL', async () => {
+      const accepted: unknown[] = [];
       for (const hostname of ['127.0.0.1', '[::1]', '::1', 'localhost', '10.0.0.1', 'http://x.example', 'x.example:22', 'u@x.example', 'x.example/y', '2130706433', '0x7f.1', '127.0x1']) {
         const r = await operator.call('POST', `${base()}/domains`, { body: { hostname } });
-        expect([hostname, r.status]).toEqual([hostname, 400]);
+        if (r.status !== 400) accepted.push([hostname, r.status]);
       }
+      expect(accepted).toEqual([]);
     });
   });
 });

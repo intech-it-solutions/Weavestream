@@ -296,6 +296,21 @@ describe('route enumeration (no database)', () => {
 });
 
 
+/**
+ * The OAuth callback is a browser navigation: a refusal redirects to a fixed page.
+ * Signed in, a 403 and a rejected request share one page, so this proves the caller
+ * got nothing, not which check refused.
+ */
+function isCallbackRefusal(path: string, res: Res, to: string): boolean {
+  return path === 'admin/integrations/oauth/callback' && res.status === 302 && res.headers.get('location') === `http://localhost:3000${to}`;
+}
+
+/** Chat answers on an event stream: a refusal is an error event with nothing else. */
+function isStreamRefusal(res: Res): boolean {
+  const events = [...res.text.matchAll(/^event: (\w+)$/gm)].map((m) => m[1]);
+  return (res.headers.get('content-type') ?? '').startsWith('text/event-stream') && events.length === 1 && events[0] === 'error';
+}
+
 describeIfDb('authorization walk (DB integration, full app)', () => {
   let h: Harness;
   let routes: Route[];
@@ -469,10 +484,10 @@ describeIfDb('authorization walk (DB integration, full app)', () => {
       }
       const found = leaks(res.text + JSON.stringify([...res.headers]), s.forbidden);
       if (found.length > 0) find(violations, res.status, `body contains ${found.join(', ')}`);
-      const ok = res.status >= 200 && res.status < 300;
+      const ok = res.status >= 200 && res.status < 300 && !isStreamRefusal(res);
       const denies = scoped && variant !== 'own-read' && variant !== 'mixed-body' && !OWN_ROW_ONLY.test(name) && !userAdmin;
       if (ok && denies) find(violations, res.status, 'success on a record the actor may not reach');
-      if (variant === 'foreign' && lacksCap && ![403, 429].includes(res.status)) {
+      if (variant === 'foreign' && lacksCap && ![403, 429].includes(res.status) && !isCallbackRefusal(r.path, res, '/admin/integrations?oauth=failed')) {
         find(violations, res.status, `needs ${rule!.requiredCapability}, expected 403`);
       }
       if (variant === 'own-write' && ![403, 429].includes(res.status)) {
@@ -512,7 +527,7 @@ describeIfDb('authorization walk (DB integration, full app)', () => {
       const res = await anonymous.call(r.method, path, { body });
       calls += 1;
       const row = { route: `${r.method} ${r.path}`, actor: 'anonymous', variant: 'foreign' as const, status: res.status };
-      if (!r.isPublic && res.status !== 401) found.push({ ...row, reason: 'expected 401' });
+      if (!r.isPublic && res.status !== 401 && !isCallbackRefusal(r.path, res, '/login')) found.push({ ...row, reason: 'expected 401' });
       const leaked = leaks(res.text, everything);
       if (leaked.length > 0) found.push({ ...row, reason: `body contains ${leaked.join(', ')}` });
     });
