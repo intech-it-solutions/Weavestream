@@ -1,4 +1,4 @@
-import { isIP } from 'node:net';
+import { BlockList, isIP } from 'node:net';
 
 // Resolve the real client IP from inbound forwarded headers, using the
 // operator-configured `TRUST_PROXY_HOPS` (number of trusted edge
@@ -85,15 +85,43 @@ export function resolveClientIpFromXff(
   return entries[idx] ?? null;
 }
 
+// Non-public ranges. Cloudflare only reports public visitors, so one of
+// these in `CF-Connecting-IP` can only be forged.
+// Kept per family: an IPv6 rule also matches IPv4 lookups, so the
+// IPv4-mapped range must not sit in the IPv4 list.
+const NON_PUBLIC_V4 = new BlockList();
+NON_PUBLIC_V4.addSubnet('0.0.0.0', 8, 'ipv4');
+NON_PUBLIC_V4.addSubnet('10.0.0.0', 8, 'ipv4');
+NON_PUBLIC_V4.addSubnet('100.64.0.0', 10, 'ipv4');
+NON_PUBLIC_V4.addSubnet('127.0.0.0', 8, 'ipv4');
+NON_PUBLIC_V4.addSubnet('169.254.0.0', 16, 'ipv4');
+NON_PUBLIC_V4.addSubnet('172.16.0.0', 12, 'ipv4');
+NON_PUBLIC_V4.addSubnet('192.168.0.0', 16, 'ipv4');
+
+const NON_PUBLIC_V6 = new BlockList();
+NON_PUBLIC_V6.addSubnet('::', 128, 'ipv6');
+NON_PUBLIC_V6.addSubnet('::1', 128, 'ipv6');
+NON_PUBLIC_V6.addSubnet('::ffff:0:0', 96, 'ipv6');
+NON_PUBLIC_V6.addSubnet('fc00::', 7, 'ipv6');
+NON_PUBLIC_V6.addSubnet('fe80::', 10, 'ipv6');
+
+function isPublicAddress(ip: string): boolean {
+  const family = isIP(ip);
+  if (family === 0 || ip.includes('%')) return false;
+  return family === 4
+    ? !NON_PUBLIC_V4.check(ip, 'ipv4')
+    : !NON_PUBLIC_V6.check(ip, 'ipv6');
+}
+
 // The client IP from the request headers, as `proxy.ts` resolves it.
 // `CLIENT_IP_HEADER=cf-connecting-ip` reads Cloudflare's header when it
-// holds exactly one plain address; anything else falls back to the
+// holds exactly one public address; anything else falls back to the
 // `X-Forwarded-For` chain. Any other setting value means off.
 export function resolveClientIp(headers: Pick<Headers, 'get'>): string | null {
   if (trustProxyHops() <= 0) return null;
   if (process.env.CLIENT_IP_HEADER?.trim().toLowerCase() === 'cf-connecting-ip') {
     const ip = headers.get('cf-connecting-ip')?.trim();
-    if (ip && isIP(ip) && !ip.includes('%')) return ip;
+    if (ip && isPublicAddress(ip)) return ip;
   }
   return resolveClientIpFromXff(headers.get('x-forwarded-for'));
 }

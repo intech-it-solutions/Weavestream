@@ -25,6 +25,33 @@ describe('CLIENT_IP_HEADER=cf-connecting-ip', () => {
     },
   );
 
+  // Cloudflare never reports one of these as a visitor, so only a forged
+  // header can carry them.
+  it.each([
+    '10.9.8.7',
+    '172.16.0.1',
+    '192.168.1.1',
+    '127.0.0.1',
+    '169.254.1.1',
+    '100.64.0.1',
+    '0.0.0.0',
+    '::1',
+    '::',
+    'fd00::1',
+    'fe80::1',
+    '::ffff:10.9.8.7',
+    '::ffff:203.0.113.7',
+    '010.0.0.1',
+  ])('ignores an address that is not a public visitor: %s', (value) => {
+    expect(resolveClientIp(h({ ...XFF, 'cf-connecting-ip': value }))).toBe('10.0.1.1');
+  });
+
+  it('ignores the header when it was sent twice', () => {
+    const headers = h({ ...XFF, 'cf-connecting-ip': '203.0.113.7' });
+    headers.append('cf-connecting-ip', '198.51.100.1');
+    expect(resolveClientIp(headers)).toBe('10.0.1.1');
+  });
+
   it('falls back to the forwarded chain when the header is missing', () => {
     expect(resolveClientIp(h({ 'x-forwarded-for': '198.51.100.9, 10.0.1.1' }))).toBe('198.51.100.9');
     expect(resolveClientIp(h({}))).toBeNull();
