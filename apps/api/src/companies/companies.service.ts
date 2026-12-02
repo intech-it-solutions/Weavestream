@@ -47,6 +47,7 @@ const AUDITABLE_COMPANY_FIELDS = [
   'notes',
   'quickNotes',
   'type',
+  'portalEnabled',
   'parentCompanyId',
   'logoUploadId',
   'contactName',
@@ -310,6 +311,8 @@ export class CompaniesService {
       isStarred: !!star,
 
       type: staff ? company.type : CLIENT_COMPANY_BLANKS.type,
+      // Staff-only: a client reader already knows the portal is open to them.
+      portalEnabled: staff ? company.portalEnabled : null,
       quickNotes: staff ? company.quickNotes : null,
       parentCompanyId: staff ? company.parentCompanyId : null,
       parent: staff ? company.parent : null,
@@ -481,6 +484,7 @@ export class CompaniesService {
         ...(input.name !== undefined ? { name: input.name } : {}),
         ...(input.slug !== undefined ? { slug: input.slug } : {}),
         ...(input.type !== undefined ? { type: input.type } : {}),
+        ...(input.portalEnabled !== undefined ? { portalEnabled: input.portalEnabled } : {}),
         ...(input.notes !== undefined ? { notes: input.notes } : {}),
         ...(input.quickNotes !== undefined ? { quickNotes: input.quickNotes } : {}),
         ...(input.parentCompanyId !== undefined

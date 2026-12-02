@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { apiFetch } from '../../../../../lib/api';
 import {
   Btn,
+  CheckboxOption,
   Dialog,
   Field,
   Icon,
@@ -56,6 +57,8 @@ type Draft = {
 
   stickyNoteText: string;
   stickyNoteSeverity: StickyNoteSeverity;
+
+  portalEnabled: boolean;
 };
 
 function fromCompany(c: CompanyDetail): Draft {
@@ -63,6 +66,7 @@ function fromCompany(c: CompanyDetail): Draft {
     name: c.name,
     slug: c.slug,
     type: c.type,
+    portalEnabled: c.portalEnabled ?? false,
     notes: c.notes ?? '',
     quickNotes: c.quickNotes ?? '',
     parent: c.parent,
@@ -527,6 +531,16 @@ export function CompanySettingsForm({
         </div>
       </Panel>
 
+      {/* -------- Client portal ---------- */}
+      <Panel title="Client portal">
+        <CheckboxOption
+          checked={draft.portalEnabled}
+          onChange={(next) => set('portalEnabled', next)}
+          label="Client portal enabled"
+          hint="Kill switch for this company. Turning it off hides the whole company from client users immediately. Their memberships are kept, so turning it back on restores access."
+        />
+      </Panel>
+
       {/* -------- Save bar ---------- */}
       <div
         style={{
@@ -691,6 +705,9 @@ function computePatch(initial: Draft, draft: Draft): Record<string, unknown> {
     }
   }
   if (initial.type !== draft.type) out.type = draft.type;
+  if (initial.portalEnabled !== draft.portalEnabled) {
+    out.portalEnabled = draft.portalEnabled;
+  }
   const parentBefore = initial.parent?.id ?? null;
   const parentAfter = draft.parent?.id ?? null;
   if (parentBefore !== parentAfter) out.parentCompanyId = parentAfter;

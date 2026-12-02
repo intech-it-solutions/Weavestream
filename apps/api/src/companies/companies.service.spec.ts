@@ -440,6 +440,46 @@ describe('CompaniesService restore', () => {
   });
 });
 
+describe('CompaniesService portal toggle', () => {
+  it('turning the portal on writes portalEnabled and audits the change', async () => {
+    const companies = { a: makeCompany({ id: 'a', portalEnabled: false }) };
+    const audit = makeAudit();
+    const svc = new CompaniesService(
+      makePrisma(companies) as never,
+      audit as never,
+      makeCache() as never,
+    );
+    await svc.update(ACTOR, 'a', { portalEnabled: true }, META);
+    expect(companies.a).toMatchObject({ portalEnabled: true });
+    expect(audit.logChange).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'company.update',
+        before: expect.objectContaining({ portalEnabled: false }),
+        after: expect.objectContaining({ portalEnabled: true }),
+      }),
+    );
+  });
+
+  it('turning the portal off writes portalEnabled and audits the change', async () => {
+    const companies = { a: makeCompany({ id: 'a', portalEnabled: true }) };
+    const audit = makeAudit();
+    const svc = new CompaniesService(
+      makePrisma(companies) as never,
+      audit as never,
+      makeCache() as never,
+    );
+    await svc.update(ACTOR, 'a', { portalEnabled: false }, META);
+    expect(companies.a).toMatchObject({ portalEnabled: false });
+    expect(audit.logChange).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'company.update',
+        before: expect.objectContaining({ portalEnabled: true }),
+        after: expect.objectContaining({ portalEnabled: false }),
+      }),
+    );
+  });
+});
+
 describe('CompaniesService sticky note reconciliation', () => {
   it('defaults severity to INFO when text is set without one', async () => {
     const companies = { c: makeCompany({ id: 'c' }) };
@@ -650,5 +690,15 @@ describe('CompaniesService staff-only fields (M4)', () => {
     expect(await svc.get(ACTOR, 'c-1')).toMatchObject(STAFF_ONLY);
     const { items } = await svc.list(ACTOR);
     expect(items[0]).toMatchObject({ notes: STAFF_ONLY.notes });
+  });
+
+  it('staff detail carries the portal switch so the settings form can show it', async () => {
+    const { svc } = setup({ portalEnabled: true });
+    expect(await svc.get(ACTOR, 'c-1')).toMatchObject({ portalEnabled: true });
+  });
+
+  it('client detail does not expose the portal switch', async () => {
+    const { svc } = setup({ portalEnabled: true });
+    expect(await svc.get(CLIENT, 'c-1')).toMatchObject({ portalEnabled: null });
   });
 });

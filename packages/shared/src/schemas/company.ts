@@ -116,6 +116,7 @@ const companyMutableFields = {
   name: z.string().min(1).max(120),
   slug: companySlugSchema,
   type: companyTypeSchema,
+  portalEnabled: z.boolean(),
   parentCompanyId: nullableUuid,
   logoUploadId: nullableUuid,
 

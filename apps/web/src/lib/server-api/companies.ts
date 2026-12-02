@@ -119,6 +119,8 @@ export type CompanyPage = {
 };
 
 export type CompanyDetail = CompanyListItem & {
+  /** Staff only; `null` on a client read. */
+  portalEnabled: boolean | null;
   createdBy: string | null;
   quickNotes: string | null;
   parentCompanyId: string | null;
