@@ -2792,6 +2792,17 @@ export class AssetsService {
           'Archive the asset before permanently deleting it.',
         );
       }
+      // A permanent delete does not cascade to `uploads` (no FK). An asset's
+      // FILE-field files and panel attachments both carry
+      // `attachedToType='asset', attachedToId=id`, so soft-delete them here,
+      // in the same transaction, for the reaper to collect. Otherwise the
+      // rows stay with `deletedAt` null and a client user can still open
+      // files of a purged asset, including files that sat on hidden fields
+      // (ws-1ed N2).
+      await tx.upload.updateMany({
+        where: { companyId, attachedToType: 'asset', attachedToId: id, deletedAt: null },
+        data: { deletedAt: new Date() },
+      });
     });
 
     await this.audit.log({

@@ -400,7 +400,11 @@ describe('AssetsService purge (archive-first, WS-015)', () => {
     const txFindFirst = jest.fn(({ where }: { where: { id: string } }) =>
       Promise.resolve(rows[where.id] ? { id: where.id } : null),
     );
-    const tx = { asset: { deleteMany, findFirst: txFindFirst } };
+    const uploadUpdateMany = jest.fn().mockResolvedValue({ count: 2 });
+    const tx = {
+      asset: { deleteMany, findFirst: txFindFirst },
+      upload: { updateMany: uploadUpdateMany },
+    };
     const $transaction = jest.fn(
       async (cb: (t: unknown) => Promise<unknown>) => cb(tx),
     );
@@ -419,7 +423,7 @@ describe('AssetsService purge (archive-first, WS-015)', () => {
       {} as never,
       {} as never,
     );
-    return { service, findFirst, deleteMany, txFindFirst, $transaction, audit };
+    return { service, findFirst, deleteMany, txFindFirst, $transaction, audit, uploadUpdateMany };
   }
 
   describe('purge', () => {
@@ -439,6 +443,26 @@ describe('AssetsService purge (archive-first, WS-015)', () => {
       expect(audit.log).toHaveBeenCalledWith(
         expect.objectContaining({ action: 'asset.purge', entityId: 'a-1' }),
       );
+    });
+
+    it('soft-deletes the asset\'s uploads in the same transaction so none stay client-readable (ws-1ed N2)', async () => {
+      const { service, uploadUpdateMany } = makePurgeService({
+        'a-1': { archivedAt: new Date('2026-01-01') },
+      });
+
+      await service.purge(actor, companyId, 'a-1', meta);
+
+      // A purge does not cascade to uploads; without this a client could still
+      // open files of a deleted asset, including files from hidden fields.
+      expect(uploadUpdateMany).toHaveBeenCalledTimes(1);
+      const call = uploadUpdateMany.mock.calls[0][0];
+      expect(call.where).toEqual({
+        companyId,
+        attachedToType: 'asset',
+        attachedToId: 'a-1',
+        deletedAt: null,
+      });
+      expect(call.data.deletedAt).toBeInstanceOf(Date);
     });
 
     it('rejects an active asset before the delete transaction runs', async () => {
