@@ -22,6 +22,9 @@ const RULE = {
   archivedAt: null,
   company: { portalEnabled: true, archivedAt: null },
 };
+// Passwords add the ws-0g3/ws-eds rule: a credential with its own access list
+// is hidden from clients until the client-facing allow-list feature ships.
+const PW_RULE = { ...RULE, restrictedToUserIds: { isEmpty: true } };
 const none = {} as never;
 type Args = { where: Record<string, unknown> };
 
@@ -77,7 +80,11 @@ describe('related items', () => {
     await expect(
       service.listRelated({ actor: client, companyId: CO, entityType: kind, entityId: ID }),
     ).rejects.toBeInstanceOf(NotFoundException);
-    expect(prisma[kind].findFirst.mock.calls[0]![0].where).toEqual({ id: ID, companyId: CO, ...RULE });
+    expect(prisma[kind].findFirst.mock.calls[0]![0].where).toEqual({
+      id: ID,
+      companyId: CO,
+      ...(kind === 'password' ? PW_RULE : RULE),
+    });
     expect(prisma.relation.findMany).not.toHaveBeenCalled();
   });
 
@@ -101,7 +108,10 @@ describe('related items', () => {
     const prisma = world();
     await new RelationsService(tenantGuarded(prisma, [CO]) as never).listRelationTypes(CO, undefined, client);
     for (const table of ['asset', 'article', 'password'] as const) {
-      expect(prisma[table].findMany.mock.calls[0]![0].where).toEqual({ companyId: CO, NOT: RULE });
+      expect(prisma[table].findMany.mock.calls[0]![0].where).toEqual({
+        companyId: CO,
+        NOT: table === 'password' ? PW_RULE : RULE,
+      });
     }
   });
 

@@ -26,6 +26,10 @@ const RULE = {
   archivedAt: null,
   company: { portalEnabled: true, archivedAt: null },
 };
+// The password rule is the shared client rule plus the ws-0g3/ws-eds
+// requirement that a credential carrying its own access list is hidden from
+// clients until the client-facing allow-list feature ships.
+const PW_RULE = { ...RULE, restrictedToUserIds: { isEmpty: true } };
 
 type Args = { where: Record<string, unknown> };
 
@@ -85,8 +89,10 @@ describe.each([['a client user', client], ['a role the code does not know', unkn
   it('password list, detail and folders carry the rule', async () => {
     const { passwords, prisma } = build();
     await passwords.list(actor, CO, { archived: true } as never);
-    expect(prisma.password.findMany.mock.calls[0]![0].where).toEqual({ companyId: CO, AND: [RULE] });
+    expect(prisma.password.findMany.mock.calls[0]![0].where).toEqual({ companyId: CO, AND: [PW_RULE] });
     await expect(passwords.getDetail(actor, CO, ID)).rejects.toBeInstanceOf(NotFoundException);
+    // Detail fetches by the generic client rule, then `canReadPassword` rejects
+    // a list-bearing row with a 404 (asserted above) - so the query stays RULE.
     expect(prisma.password.findFirst.mock.calls[0]![0].where).toEqual({ id: ID, companyId: CO, ...RULE });
     await passwords.listFolders(actor, CO);
     expect(prisma.password.groupBy.mock.calls[0]![0].where).toMatchObject({ companyId: CO, ...RULE });
@@ -96,7 +102,7 @@ describe.each([['a client user', client], ['a role the code does not know', unkn
     const { passwords, prisma } = build();
     await passwords.list(actor, CO, { assetId: ID } as never);
     expect(prisma.password.findMany.mock.calls[0]![0].where).toEqual({
-      companyId: CO, archivedAt: null, assetId: ID, AND: [{ asset: RULE }, RULE],
+      companyId: CO, archivedAt: null, assetId: ID, AND: [{ asset: RULE }, PW_RULE],
     });
   });
 
@@ -125,12 +131,14 @@ describe.each([['a client user', client], ['a role the code does not know', unkn
     expect(check).toMatchObject({ dnsStatus: 'OK', details: {}, error: null });
   });
 
-  it('password policy: an archived or hidden row is never readable', () => {
-    expect(passwordReadWhereFor(actor)).toEqual(RULE);
+  it('password policy: an archived, hidden or list-bearing row is never readable', () => {
+    expect(passwordReadWhereFor(actor)).toEqual(PW_RULE);
     const row = { companyId: CO, visibleToClients: true, archivedAt: null, restrictedToUserIds: [] };
     expect(canReadPassword(actor, row)).toBe(true);
     expect(canReadPassword(actor, { ...row, archivedAt: new Date() })).toBe(false);
     expect(canReadPassword(actor, { ...row, visibleToClients: false })).toBe(false);
+    // ws-0g3/ws-eds: a credential with its own access list is hidden too.
+    expect(canReadPassword(actor, { ...row, restrictedToUserIds: ['someone'] })).toBe(false);
   });
 });
 
