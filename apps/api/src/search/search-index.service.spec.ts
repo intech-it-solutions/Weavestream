@@ -517,3 +517,53 @@ describe('SearchIndexService.matchAssetIds', () => {
     expect(findMany).not.toHaveBeenCalled();
   });
 });
+
+/**
+ * ws-79t N1: a reindex locks the asset row then writes `search_index`, the
+ * opposite order from the field-hide path, so the two can deadlock (40P01).
+ * `rebuildAsset` retries a transient lock error a bounded number of times
+ * rather than failing the whole sync/reindex page.
+ */
+describe('SearchIndexService.rebuildAsset deadlock retry', () => {
+  const ASSET = '2ba00000-0000-4000-8000-0000000000a1';
+  const COMPANY = '2ba00000-0000-4000-8000-0000000000c1';
+  // Shape that `isBusyDatabaseError` recognises: a raw statement ended by a
+  // Postgres deadlock (P2010 + SQLSTATE 40P01).
+  const busyError = { code: 'P2010', meta: { code: '40P01' } };
+
+  function makeSvc(txImpl: jest.Mock) {
+    const prisma = { $transaction: txImpl } as unknown as PrismaService;
+    return new SearchIndexService(prisma, new FieldTypesRegistry());
+  }
+
+  it('retries a transient lock error, then succeeds', async () => {
+    let calls = 0;
+    const tx = jest.fn(async () => {
+      calls += 1;
+      if (calls < 3) throw busyError;
+      return undefined;
+    });
+    const svc = makeSvc(tx);
+    await expect(svc.rebuildAsset(ASSET, COMPANY)).resolves.toBeUndefined();
+    expect(tx).toHaveBeenCalledTimes(3);
+  });
+
+  it('gives up after the attempt cap and rethrows the lock error', async () => {
+    const tx = jest.fn(async () => {
+      throw busyError;
+    });
+    const svc = makeSvc(tx);
+    await expect(svc.rebuildAsset(ASSET, COMPANY)).rejects.toBe(busyError);
+    expect(tx).toHaveBeenCalledTimes(5); // REINDEX_LOCK_MAX_ATTEMPTS
+  });
+
+  it('rethrows a non-lock error immediately, without retrying', async () => {
+    const other = { code: 'P2002' }; // unique-constraint, not a lock error
+    const tx = jest.fn(async () => {
+      throw other;
+    });
+    const svc = makeSvc(tx);
+    await expect(svc.rebuildAsset(ASSET, COMPANY)).rejects.toBe(other);
+    expect(tx).toHaveBeenCalledTimes(1);
+  });
+});

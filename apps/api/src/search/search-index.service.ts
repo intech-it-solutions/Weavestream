@@ -4,11 +4,18 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import { runInCompanyScope } from '../prisma/company-scope.js';
 import { FieldTypesRegistry } from '../field-types/field-types.registry.js';
 import { escapeLikePattern } from '../common/like-pattern.js';
+import { isBusyDatabaseError } from '../prisma/prisma-errors.js';
 import { validTagIds } from '../tags/tag-ids.js';
 import { refreshMarkdownPlaintext } from './markdown-plaintext-refresh.service.js';
 
 /** Most words one asset list search term may have. */
 export const MAX_SEARCH_WORDS = 8;
+/**
+ * How many times `rebuildAsset` retries a transient lock error (deadlock /
+ * lock timeout) before giving up. A reindex can deadlock against the
+ * field-hide path, which locks the same rows in the opposite order.
+ */
+const REINDEX_LOCK_MAX_ATTEMPTS = 5;
 /** Longest asset list search term, in characters after trimming. */
 export const MAX_SEARCH_LENGTH = 200;
 
@@ -153,7 +160,25 @@ export class SearchIndexService {
    * per-asset row lock as the asset write paths.
    */
   async rebuildAsset(assetId: string, companyId: string): Promise<void> {
-    await this.prisma.$transaction((tx) => this.upsertAsset(tx, assetId, companyId));
+    // This path locks the asset row, then writes `search_index`. The
+    // field-hide path (`AssetLayoutsService`) locks `search_index` rows, then
+    // the asset - the opposite order, so the two can deadlock (Postgres
+    // 40P01). The field-hide side surfaces that as a 409 its caller retries; a
+    // reindex is a background / page step, so a transient lock error is
+    // retried a bounded number of times here rather than failing the whole
+    // page (ws-79t N1).
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        await this.prisma.$transaction((tx) => this.upsertAsset(tx, assetId, companyId));
+        return;
+      } catch (err) {
+        if (attempt >= REINDEX_LOCK_MAX_ATTEMPTS || !isBusyDatabaseError(err)) throw err;
+        // Short randomized backoff so two contending writers do not resync and
+        // collide again in lockstep. Jitter here is scheduling, not a secret.
+        const backoffMs = 20 * attempt + Math.floor(Math.random() * 30);
+        await new Promise((resolve) => setTimeout(resolve, backoffMs));
+      }
+    }
   }
 
   /**
