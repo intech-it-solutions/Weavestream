@@ -754,12 +754,14 @@ describe('RelationsService.listRelationTypes password-link labels', () => {
   it('a client does not see labels that occur only on links to passwords they cannot open', async () => {
     const svc = new RelationsService(fixtures() as never);
     const labels = await svc.listRelationTypes('c-1', undefined, actor('CLIENT_USER'));
-    // Client access follows `visibleToClients` only, so the client-visible
-    // entry with a staff allow-list is still openable by a client.
+    // ws-0g3 / ws-eds: a credential that carries its own access list is hidden
+    // from clients even when visible_to_clients is true, so a label that
+    // occurs only on links to it must not surface to a client.
     expect([...labels].sort()).toEqual(
-      ['ONLY-ON-RESTRICTED', 'depends_on', 'on_both', 'on_visible'].sort(),
+      ['depends_on', 'on_both', 'on_visible'].sort(),
     );
     expect(labels).not.toContain('ONLY-ON-HIDDEN');
+    expect(labels).not.toContain('ONLY-ON-RESTRICTED');
   });
 
   it('a staff member off the allow-list does not see the restricted entry labels', async () => {
@@ -782,9 +784,9 @@ describe('RelationsService.listRelationTypes password-link labels', () => {
 
   it('still applies the q filter together with the password filter', async () => {
     const svc = new RelationsService(fixtures() as never);
-    expect(await svc.listRelationTypes('c-1', 'only', actor('CLIENT_USER'))).toEqual([
-      'ONLY-ON-RESTRICTED',
-    ]);
+    // Both 'only'-matching labels (ONLY-ON-RESTRICTED, ONLY-ON-HIDDEN) sit only
+    // on credentials a client cannot open, so the client sees neither.
+    expect(await svc.listRelationTypes('c-1', 'only', actor('CLIENT_USER'))).toEqual([]);
   });
 
   it('fails closed when too many entries are hidden to exclude by id: only non-password links are listed', async () => {

@@ -150,9 +150,14 @@ describe('GetCompanySummaryAiTool', () => {
       archivedAt: null,
       company: { portalEnabled: true, archivedAt: null },
     };
-    for (const m of ['asset', 'article', 'monitoredDomain', 'password'] as const) {
+    for (const m of ['asset', 'article', 'monitoredDomain'] as const) {
       expect(prisma[m].count).toHaveBeenCalledWith({ where });
     }
+    // ws-0g3 / ws-eds: the password count additionally excludes credentials
+    // that carry their own access list.
+    expect(prisma.password.count).toHaveBeenCalledWith({
+      where: { ...where, restrictedToUserIds: { isEmpty: true } },
+    });
     // Counts that cannot follow the rule are omitted, not guessed.
     expect(prisma.upload.count).not.toHaveBeenCalled();
     expect(prisma.auditLog.count).not.toHaveBeenCalled();

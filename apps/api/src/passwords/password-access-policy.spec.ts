@@ -124,12 +124,24 @@ describe('canReadPassword', () => {
     expect(canReadPassword(actor(role, s), row)).toBe(expected);
   });
 
-  it('governs client users by the flag and the archive state only', () => {
+  it('lets a client read a visible, unrestricted entry', () => {
     const client = actor('CLIENT_USER', scope(false, [], [CO_X]));
     expect(
-      canReadPassword(client, { ...OPEN_X, visibleToClients: true, restrictedToUserIds: [OTHER] }),
+      canReadPassword(client, { ...OPEN_X, visibleToClients: true, restrictedToUserIds: [] }),
     ).toBe(true);
-    expect(canReadPassword(client, OPEN_X)).toBe(false);
+    expect(canReadPassword(client, OPEN_X)).toBe(false); // visibleToClients false
+  });
+
+  it('hides a list-bearing credential from a client even when visible (ws-0g3/ws-eds)', () => {
+    const client = actor('CLIENT_USER', scope(false, [], [CO_X]));
+    // visible to clients, but it carries its own access list → never shown
+    // to a client until the client-facing allow-list feature ships.
+    expect(
+      canReadPassword(client, { ...OPEN_X, visibleToClients: true, restrictedToUserIds: [OTHER] }),
+    ).toBe(false);
+    expect(
+      canReadPassword(client, { ...OPEN_X, visibleToClients: true, restrictedToUserIds: [ME] }),
+    ).toBe(false);
   });
 });
 
@@ -167,12 +179,15 @@ describe('passwordReadWhereFor', () => {
     });
   });
 
-  it('is unfiltered for super admins and the shared client rule for clients', () => {
+  it('is unfiltered for super admins and the client rule, with list-bearing entries excluded, for clients', () => {
     expect(passwordReadWhereFor(actor('SUPER_ADMIN', NO_PASSWORD_ACCESS))).toEqual({});
+    // ws-0g3 / ws-eds: client filter also requires an empty access list, so a
+    // list-bearing credential never surfaces to a client.
     expect(passwordReadWhereFor(actor('CLIENT_USER', NO_PASSWORD_ACCESS))).toEqual({
       visibleToClients: true,
       archivedAt: null,
       company: { portalEnabled: true, archivedAt: null },
+      restrictedToUserIds: { isEmpty: true },
     });
   });
 });

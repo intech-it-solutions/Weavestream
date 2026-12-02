@@ -236,6 +236,13 @@ export class SearchService {
             AND ${clientReadableUploadSql('u')}
         ))`,
       );
+      // ws-0g3 / ws-eds: a client never matches a credential that carries its
+      // own access list, mirroring `passwordReadWhereFor` / `canReadPassword`.
+      // The index copies the list into `restricted_to_user_ids`; the
+      // client-facing allow-list is a later feature with its own review.
+      whereParts.push(
+        Prisma.sql`(si.entity_type <> 'password' OR si.restricted_to_user_ids = '{}'::uuid[])`,
+      );
     }
 
     if (!isClient && !ctx.isSuperAdmin) {

@@ -113,7 +113,13 @@ function companyRuleFor(scope: PasswordAccessScope): Prisma.PasswordWhereInput |
 export function passwordReadWhereFor(
   actor: PasswordAccessActor,
 ): Prisma.PasswordWhereInput {
-  if (isClientReader(actor.role)) return clientRecordWhere();
+  // A client never sees a credential that carries its own access list
+  // (ws-0g3 / ws-eds). The client-facing allow-list is its own feature with
+  // its own security review; until it ships, a list-bearing password is
+  // hidden from clients entirely, on top of the visible-to-clients gate.
+  if (isClientReader(actor.role)) {
+    return { ...clientRecordWhere(), restrictedToUserIds: { isEmpty: true } };
+  }
   if (actor.role === 'SUPER_ADMIN') return {};
   // An entry with its own list uses only that list. An entry without one
   // follows the membership override for its company, else the global policy.
@@ -134,7 +140,13 @@ export function canReadPassword(
   row: PasswordAccessRow,
 ): boolean {
   // The portal switch is the permission check's: no row is read without it.
-  if (isClientReader(actor.role)) return row.visibleToClients && row.archivedAt === null;
+  // A list-bearing credential is hidden from clients regardless (ws-0g3 /
+  // ws-eds), matching `passwordReadWhereFor`.
+  if (isClientReader(actor.role)) {
+    return (
+      row.visibleToClients && row.archivedAt === null && row.restrictedToUserIds.length === 0
+    );
+  }
   if (actor.role === 'SUPER_ADMIN') return true;
   if (row.restrictedToUserIds.length > 0) {
     return row.restrictedToUserIds.includes(actor.id);

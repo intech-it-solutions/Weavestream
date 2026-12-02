@@ -251,11 +251,16 @@ describe('SearchService password allow-list filter', () => {
     expect(sql).not.toContain('restricted_to_user_ids');
   });
 
-  it('omits the allow-list predicate for client users but keeps the visibility gate', async () => {
+  it('hides list-bearing credentials from client users and keeps the visibility gate (ws-0g3/ws-eds)', async () => {
     const actor = makeActor('CLIENT_USER');
     const { sql } = await runSearch(actor);
-    expect(sql).not.toContain('restricted_to_user_ids');
+    // A client only matches a password with an empty access list...
+    expect(sql).toContain("si.entity_type <> 'password' OR si.restricted_to_user_ids = '{}'::uuid[]");
+    // ...and still the visible-to-clients gate.
     expect(sql).toContain('si.visible_to_clients = true');
+    // ...but never the internal own-list self-inclusion (clients cannot be
+    // named on a list yet — that is ws-eds's own feature).
+    expect(sql).not.toContain('ANY(si.restricted_to_user_ids)');
   });
 
   it('binds the global password policy result as a parameter (issue #110)', async () => {

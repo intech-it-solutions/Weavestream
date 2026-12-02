@@ -467,19 +467,27 @@ describe('PasswordsService — list', () => {
     expect(list.map((p) => p.id)).toEqual(['pwd-a', 'pwd-c']);
   });
 
-  it('does not apply internal restrictions to CLIENT_USER portal reads', async () => {
+  it('hides a list-bearing credential from CLIENT_USER portal reads, keeps unrestricted ones (ws-0g3/ws-eds)', async () => {
     const { svc } = makeStubs({
       passwords: [
         passwordRow({
-          id: 'pwd-a',
+          id: 'pwd-restricted',
           visibleToClients: true,
           restrictedToUserIds: ['someone-else'],
+        }),
+        passwordRow({
+          id: 'pwd-open',
+          visibleToClients: true,
+          restrictedToUserIds: [],
         }),
       ],
     });
 
     const list = await svc.list(CLIENT, 'co-1', {});
-    expect(list.map((p) => p.id)).toEqual(['pwd-a']);
+    // A credential that carries its own access list is hidden from clients
+    // until the client-facing allow-list ships (ws-eds); only the
+    // unrestricted visible entry shows.
+    expect(list.map((p) => p.id)).toEqual(['pwd-open']);
     expect(list[0]?.restrictedToUserIds).toEqual([]);
   });
 
@@ -679,7 +687,7 @@ describe('PasswordsService — detail', () => {
     );
   });
 
-  it('allows CLIENT_USER detail reads for visible restricted credentials', async () => {
+  it('refuses CLIENT_USER detail reads for list-bearing credentials with a 404, not an oracle (ws-0g3/ws-eds)', async () => {
     const { svc } = makeStubs({
       passwords: [
         passwordRow({
@@ -690,8 +698,24 @@ describe('PasswordsService — detail', () => {
       ],
     });
 
-    const detail = await svc.getDetail(CLIENT, 'co-1', 'pwd-a');
-    expect(detail.id).toBe('pwd-a');
+    // Visible, but it carries an access list: hidden from clients, and the
+    // refusal is a 404 so it never reveals that the credential exists.
+    await expect(svc.getDetail(CLIENT, 'co-1', 'pwd-a')).rejects.toThrow(NotFoundException);
+  });
+
+  it('allows CLIENT_USER detail reads for visible, unrestricted credentials', async () => {
+    const { svc } = makeStubs({
+      passwords: [
+        passwordRow({
+          id: 'pwd-open',
+          visibleToClients: true,
+          restrictedToUserIds: [],
+        }),
+      ],
+    });
+
+    const detail = await svc.getDetail(CLIENT, 'co-1', 'pwd-open');
+    expect(detail.id).toBe('pwd-open');
     expect(detail.restrictedToUserIds).toEqual([]);
   });
 });
